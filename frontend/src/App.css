@@ -430,14 +430,12 @@ button:focus-visible,
 }
 
 .settings-grid > .card,
-.settings-side > *,
-.settings-stack > .card {
+.settings-side > * {
   transition: transform 0.15s;
 }
 
 .settings-grid > .card:hover,
-.settings-side > *:hover,
-.settings-stack > .card:hover {
+.settings-side > *:hover {
   border-color: var(--card-border);
   transform: translateY(-2px);
 }
@@ -502,12 +500,6 @@ button:focus-visible,
 .mode-option input:focus-visible + span {
   outline: 3px solid var(--navy);
   outline-offset: 3px;
-}
-
-.settings-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
 }
 
 .connection-card .status-chip {
@@ -1172,22 +1164,14 @@ button:focus-visible,
   }
 }
 
-/* Profile: personal information card and log out button */
-.settings-stack > .card {
-  padding: clamp(20px, 4vmin, 40px);
+/* Profile is laid out like Settings: personal information with Log out under
+   it, and the play goal beside them */
+.profile-grid > .settings-side {
+  grid-row: span 1;
 }
 
-.settings-screen .settings-stack > .card h2 {
-  font-size: var(--card-title);
-  line-height: 1.2;
-}
-
-.settings-stack > .outline-button {
-  transition: transform 0.15s;
-}
-
-.settings-stack > .outline-button:hover {
-  transform: translateY(-2px);
+.profile-grid > .card {
+  align-self: start;
 }
 
 .profile-details {

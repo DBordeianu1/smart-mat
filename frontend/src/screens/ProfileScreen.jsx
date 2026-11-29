@@ -24,18 +24,26 @@ function ProfileScreen({ play }) {
     <section className="screen settings-screen">
       <ScreenHeader title="Profile" />
 
-      <div className="settings-stack">
-        <div className="card profile-card">
-          <h2>Personal information</h2>
+      <div className="settings-grid profile-grid">
+        {/* Left column on wide screens, like the connection card in Settings */}
+        <div className="settings-side">
+          <div className="card profile-card">
+            <h2>Personal information</h2>
 
-          <dl className="profile-details">
-            {FIELDS.map(({ id, label }) => (
-              <div key={id}>
-                <dt>{label}</dt>
-                <dd>{SAMPLE_USER[id]}</dd>
-              </div>
-            ))}
-          </dl>
+            <dl className="profile-details">
+              {FIELDS.map(({ id, label }) => (
+                <div key={id}>
+                  <dt>{label}</dt>
+                  <dd>{SAMPLE_USER[id]}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+
+          {/* TODO: there are no accounts yet, so this only shows a notice */}
+          <button className="outline-button" onClick={showLogout}>
+            Log out
+          </button>
         </div>
 
         <SliderCard
@@ -48,11 +56,6 @@ function ProfileScreen({ play }) {
           step={0.5}
           onChange={play.setGoalHours}
         />
-
-        {/* TODO: there are no accounts yet, so this only shows a notice */}
-        <button className="outline-button" onClick={showLogout}>
-          Log out
-        </button>
       </div>
 
       <Toast shownAt={loggedOutAt}>Logging out isn't available yet</Toast>
