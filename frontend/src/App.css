@@ -278,7 +278,7 @@ button:focus-visible,
   padding: 0;
   background-color: var(--yellow);
   border: none;
-  border-radius: 28px;
+  border-radius: 18px;
   text-align: left;
   transition: transform 0.15s, background-color 0.15s, box-shadow 0.15s;
 }
@@ -366,7 +366,7 @@ button:focus-visible,
   padding: 24px;
   background-color: white;
   border: 1.5px solid var(--card-border);
-  border-radius: 28px;
+  border-radius: 18px;
 }
 
 .card h2 {
