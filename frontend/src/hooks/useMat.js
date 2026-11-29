@@ -12,7 +12,7 @@ function clampPercent(value) {
 }
 
 // Connection to the smart mat over WiFi via WebSocket.
-// Commands are sent one per line; the mat reports back lines like "BAT:60".
+// Each message either way is one command or report, like "V60" or "POWER:1".
 export function useMat() {
   const [connected, setConnected] = useState(false)
   const [connecting, setConnecting] = useState(false)
@@ -21,8 +21,7 @@ export function useMat() {
   const [error, setError] = useState('')
   const [powerOn, setPowerOn] = useState(false)
   // 'default', 'game' or 'calm'. Never saved, so it always starts on default.
-  // TODO: not sent to the mat until the firmware supports the modes.
-  const [mode, setMode] = useState('default')
+  const [mode, setModeState] = useState('default')
 
   const [volume, setVolumeState] = useState(
     () => loadJSON(SETTINGS_KEY, {}).volume ?? 60
@@ -37,14 +36,13 @@ export function useMat() {
   const [playing, setPlaying] = useState(false)
 
   const wsRef = useRef(null)
-  const readBufferRef = useRef('')
 
   useEffect(() => {
     saveJSON(SETTINGS_KEY, { volume, brightness })
   }, [volume, brightness])
 
   function resetMatState() {
-    setMode('default')
+    setModeState('default')
     setPowerOn(false)
     setConnected(false)
     setMatModel(null)
@@ -74,7 +72,7 @@ export function useMat() {
         break
       case 'POWER':
         setPowerOn(value === '1')
-        if (value !== '1') setMode('default')
+        if (value !== '1') setModeState('default')
         break
       case 'BAT':
         setBattery(clampPercent(value))
@@ -98,16 +96,7 @@ export function useMat() {
       console.error(err)
     } finally {
       wsRef.current = null
-      readBufferRef.current = ''
     }
-  }
-
-  // Handle incoming WebSocket messages
-  function handleWebSocketMessage(data) {
-    readBufferRef.current += data
-    const lines = readBufferRef.current.split('\n')
-    readBufferRef.current = lines.pop()
-    lines.forEach(line => handleLine(line.trim()))
   }
 
   // Connect the mat using WiFi WebSocket
@@ -132,8 +121,11 @@ export function useMat() {
       wsRef.current = new WebSocket(wsURL)
 
       wsRef.current.onopen = () => {
-        // Send the saved settings, then ask the mat to report itself
-        // (including whether it is on)
+        // Put the mat back in its default mode (it may still be in another
+        // from an earlier visit), send the saved settings, then ask it to
+        // report itself (including whether it is on)
+        send('X')
+        setModeState('default')
         send(`V${volume}`)
         send(`B${brightness}`)
         send('?')
@@ -144,7 +136,8 @@ export function useMat() {
       }
 
       wsRef.current.onmessage = (event) => {
-        handleWebSocketMessage(event.data)
+        // The mat sends one report per message, with no newline
+        handleLine(event.data.trim())
       }
 
       wsRef.current.onerror = () => {
@@ -202,26 +195,44 @@ export function useMat() {
     if (connected || busy || connecting) return
 
     setDemoMode(!demoMode)
-    setMode('default')
+    setModeState('default')
     setPowerOn(false)
     setError('')
   }
 
   // Mat actions
 
-  // Home buttons 1-4. TODO: the firmware still has to match their descriptions:
-  // blue lights for W, red for P, and a double beep for F (Yellow Zone)
+  // Home buttons 1-4, each a sound with its own light colour
   function pressButton(number) {
     send(BUTTON_COMMANDS[number - 1])
   }
 
+  // The mat has no single mode command: game mode is G1/G0 and calm mode is
+  // C1/C0. Leave the old mode first, since game mode takes over the lights.
+  function setMode(next) {
+    if (next === mode) return
+
+    if (mode === 'game') send('G0')
+    if (mode === 'calm') send('C0')
+    if (next === 'game') send('G1')
+    if (next === 'calm') send('C1')
+    setModeState(next)
+  }
+
   // The mat keeps its own on/off state and reports it back as POWER. While
-  // it is off it ignores buttons and pads. Turning it on doesn't light anything
-  // (the lights are off by default); turning it off switches everything off.
+  // it is off it ignores buttons, modes and pads. Turning it on doesn't light
+  // anything by itself; turning it off switches everything off.
   function togglePower() {
     send(powerOn ? 'O0' : 'O1')
     setPowerOn(!powerOn)
-    if (powerOn) setMode('default')
+
+    if (powerOn) {
+      setModeState('default')
+    } else {
+      // A mode picked while the mat was off was ignored, so send it now
+      if (mode === 'game') send('G1')
+      if (mode === 'calm') send('C1')
+    }
   }
 
   function dismissError() {

@@ -63,8 +63,8 @@ const unsigned long CALM_WAVE_FRAME_MS = 18;
 const int CALM_WAVE_STEP_PIXELS = 9;
 const int CALM_WAVE_TAIL_PIXELS = 45;
 
-// How long the strip stays lit for a flash with no sound (the Lights button and
-// switching calm mode), to match a normal tap on a pressure pad. Flashes with a
+// How long the strip stays lit for a flash with no sound (switching calm mode),
+// to match a normal tap on a pressure pad. Flashes with a
 // sound last as long as the sound.
 const unsigned long FLASH_MS = 800;
 
@@ -497,7 +497,7 @@ void flashLightsDuring(
   showNormalLights();
 }
 
-// The Lights button and mode-change flash use warm yellow.
+// The mode-change flash uses warm yellow.
 void flashLights() {
   flashLightsDuring(nullptr, 255, 170, 25);
 }
@@ -877,17 +877,18 @@ void handleCommand(
       break;
 
     case 'W':
-      // Whistle: red.
-      flashLightsDuring(playWhistleSound, 255, 0, 0);
+      // Whistle: blue.
+      flashLightsDuring(playWhistleSound, 0, 70, 255);
       break;
 
     case 'P':
-      // Praise: purple.
-      flashLightsDuring(playPraiseSound, 160, 40, 255);
+      // Praise: red.
+      flashLightsDuring(playPraiseSound, 255, 0, 0);
       break;
 
     case 'F':
-      flashLights();
+      // Double beep: warm yellow.
+      flashLightsDuring(playSensor2Sound, 255, 170, 25);
       break;
 
     case 'X': {

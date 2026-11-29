@@ -22,17 +22,18 @@ The Smart Mat is a direct application of the **Curb Cut Effect**, as it is a uni
 
 ## Mat Protocol
 
-The app communicates with the smart mat via Wi-Fi using WebSockets. Each message is one line of text.
+The app communicates with the smart mat via Wi-Fi using WebSockets. Each message is one line of text, and the mat's messages have no trailing newline.
 
 | App -> mat | Meaning |
 | --- | --- |
 | `L1` / `L0` | Lights on / off |
-| `C1` / `C0` | Calm mode on / off. In calm mode all lights are dimmer and all sounds are quieter (20% of the normal level), and every flash and every pressure pad lights up in a soft shade of blue instead of its normal colour. It does not turn lights on, but the lights flash briefly in the new look so you can see the change |
+| `C1` / `C0` | Calm mode on / off. In calm mode all lights are dimmer and all sounds are quieter (20% of the normal level), and lights travel along the strip as a wave in their usual colour. The lights flash briefly so you can see the change |
+| `G1` / `G0` | Game mode on / off. One pad's section of the strip lights up; stepping on that pad plays the "good dog" tune and moves to another. Other lights are paused during the game |
 | `S` | Play a friendly sound, with the lights flashing green for as long as the sound lasts |
-| `W` | Play a whistle sound, with the lights flashing red for as long as the sound lasts |
-| `P` | Play the "good dog" tune (four rising notes), with the lights flashing purple for as long as the tune lasts |
-| `F` | Flash the lights for a moment (warm yellow), then restore them |
-| `O1` / `O0` | Mat on / off. While off, the mat ignores `L`, `C`, `S`, `W`, `P` and `F`, and the pressure pads do nothing. It starts off |
+| `W` | Play a whistle sound, with the lights flashing blue for as long as the sound lasts |
+| `P` | Play the "good dog" tune (four rising notes), with the lights flashing red for as long as the tune lasts |
+| `F` | Play a double beep, with the lights flashing warm yellow for as long as the sound lasts |
+| `O1` / `O0` | Mat on / off. While off, the mat ignores `L`, `C`, `G`, `S`, `W`, `P` and `F`, and the pressure pads do nothing. It starts on, so the pads work without the app |
 | `X` | All off |
 | `V<0-100>` | Sound volume |
 | `B<0-100>` | Light brightness |
@@ -55,7 +56,7 @@ The mat listens on port 8080 and announces itself as `smartmat.local`.
 
 | Pin | Part |
 | --- | --- |
-| GPIO 18 | WS2812 LED strip (data in) |
+| GPIO 26 | WS2812 LED strip (data in) |
 | GPIO 25 | Speaker amplifier (in) |
 | GPIO 34 | Pressure pad 1 (yellow) |
 | GPIO 35 | Pressure pad 2 (red) |
