@@ -1,8 +1,8 @@
 import { ChartColumn, House, Settings, User } from 'lucide-react'
 
 const TABS = [
-  { id: 'settings', label: 'Settings', Icon: Settings },
   { id: 'home', label: 'Home', Icon: House },
+  { id: 'settings', label: 'Settings', Icon: Settings },
   { id: 'analytics', label: 'Analytics', Icon: ChartColumn },
   { id: 'profile', label: 'Profile', Icon: User },
 ]

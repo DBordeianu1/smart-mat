@@ -6,6 +6,12 @@ import { useToast } from '../hooks/useToast.js'
 // Shown until the connected mat reports its own model
 const DEFAULT_MODEL = 'PU-2101'
 
+const MODES = [
+  { id: 'default', label: 'Default' },
+  { id: 'game', label: 'Game mode' },
+  { id: 'calm', label: 'Calm mode' },
+]
+
 // Personalization area
 function SettingsScreen({ mat }) {
   const [blockedAt, showBlocked] = useToast()
@@ -31,7 +37,16 @@ function SettingsScreen({ mat }) {
       <ScreenHeader title="Settings" />
 
       <div className="settings-grid">
-        <ConnectionCard mat={mat} />
+        {/* Left column on wide screens */}
+        <div className="settings-side">
+          <ConnectionCard mat={mat} />
+
+          <button className="outline-button" onClick={openDeviceSettings}>
+            Go to Device Settings
+          </button>
+        </div>
+
+        <ModeCard mat={mat} />
 
         <SliderCard
           label="Sound volume"
@@ -48,16 +63,36 @@ function SettingsScreen({ mat }) {
           value={mat.brightness}
           onChange={mat.setBrightness}
         />
-
-        <button className="outline-button" onClick={openDeviceSettings}>
-          Go to Device Settings
-        </button>
       </div>
 
       <Toast shownAt={blockedAt}>
         Your browser blocked this. Open your device's Settings app manually.
       </Toast>
     </section>
+  )
+}
+
+// Pick one of the mat's modes
+function ModeCard({ mat }) {
+  return (
+    <div className="card mode-card">
+      <h2 id="mode-title">Game Mode</h2>
+
+      <div className="mode-options" role="radiogroup" aria-labelledby="mode-title">
+        {MODES.map(({ id, label }) => (
+          <label key={id} className="mode-option">
+            <input
+              type="radio"
+              name="mode"
+              value={id}
+              checked={mat.mode === id}
+              onChange={() => mat.setMode(id)}
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+    </div>
   )
 }
 

@@ -4,6 +4,9 @@ import { loadJSON, saveJSON } from '../storage'
 const SETTINGS_KEY = 'smartmat.matSettings'
 const WIFI_KEY = 'smartmat.wifiIP'
 
+// Commands for the Home buttons, in order: Blue, Green, Yellow and Red Zone
+const BUTTON_COMMANDS = ['W', 'S', 'F', 'P']
+
 function clampPercent(value) {
   return Math.min(100, Math.max(0, Math.round(Number(value) || 0)))
 }
@@ -17,6 +20,9 @@ export function useMat() {
   const [demoMode, setDemoMode] = useState(false)
   const [error, setError] = useState('')
   const [powerOn, setPowerOn] = useState(false)
+  // 'default', 'game' or 'calm'. Never saved, so it always starts on default.
+  // TODO: not sent to the mat until the firmware supports the modes.
+  const [mode, setMode] = useState('default')
 
   const [volume, setVolumeState] = useState(
     () => loadJSON(SETTINGS_KEY, {}).volume ?? 60
@@ -38,6 +44,7 @@ export function useMat() {
   }, [volume, brightness])
 
   function resetMatState() {
+    setMode('default')
     setPowerOn(false)
     setConnected(false)
     setMatModel(null)
@@ -67,6 +74,7 @@ export function useMat() {
         break
       case 'POWER':
         setPowerOn(value === '1')
+        if (value !== '1') setMode('default')
         break
       case 'BAT':
         setBattery(clampPercent(value))
@@ -194,34 +202,17 @@ export function useMat() {
     if (connected || busy || connecting) return
 
     setDemoMode(!demoMode)
+    setMode('default')
     setPowerOn(false)
     setError('')
   }
 
   // Mat actions
 
-  function flashLights() {
-    send('F')
-  }
-
-  function turnCalmOn() {
-    send('C1')
-  }
-
-  function turnCalmOff() {
-    send('C0')
-  }
-
-  function playSound() {
-    send('S')
-  }
-
-  function playWhistle() {
-    send('W')
-  }
-
-  function playPraise() {
-    send('P')
+  // Home buttons 1-4. TODO: the firmware still has to match their descriptions:
+  // blue lights for W, red for P, and a double beep for F (Yellow Zone)
+  function pressButton(number) {
+    send(BUTTON_COMMANDS[number - 1])
   }
 
   // The mat keeps its own on/off state and reports it back as POWER. While
@@ -230,6 +221,7 @@ export function useMat() {
   function togglePower() {
     send(powerOn ? 'O0' : 'O1')
     setPowerOn(!powerOn)
+    if (powerOn) setMode('default')
   }
 
   function dismissError() {
@@ -262,6 +254,8 @@ export function useMat() {
     error,
     dismissError,
     powerOn,
+    mode,
+    setMode,
     volume,
     brightness,
     matModel,
@@ -270,12 +264,7 @@ export function useMat() {
     connect,
     disconnect,
     toggleDemoMode,
-    flashLights,
-    turnCalmOn,
-    turnCalmOff,
-    playSound,
-    playWhistle,
-    playPraise,
+    pressButton,
     togglePower,
     setVolume,
     setBrightness,

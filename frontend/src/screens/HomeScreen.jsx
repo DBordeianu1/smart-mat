@@ -3,8 +3,6 @@ import InfoBanner from '../components/InfoBanner.jsx'
 import ScreenHeader from '../components/ScreenHeader.jsx'
 import Toast from '../components/Toast.jsx'
 import {
-  CalmIcon,
-  PraiseIcon,
   SoundIcon,
   SunIcon,
   WhistleIcon,
@@ -22,67 +20,24 @@ function HomeScreen({ mat }) {
 
   // Briefly confirm one-shot actions on their card. While the mat is off,
   // nothing is sent and a popup says to turn it on first.
-  function runOnce(id, action) {
+  function runOnce(id) {
     if (!mat.powerOn) {
       showOff()
       return
     }
 
-    action()
+    mat.pressButton(id)
     setSent(id)
     clearTimeout(sentTimer.current)
     sentTimer.current = setTimeout(() => setSent(null), 1500)
   }
 
+  // Each button triggers its own response on the mat
   const actions = [
-    {
-      id: 'lights',
-      label: 'Lights',
-      icon: <SunIcon />,
-      description: 'Flash the mat lights',
-      done: 'Lights flashed',
-      onClick: mat.flashLights,
-    },
-    {
-      id: 'calm-mode',
-      label: 'Calm mode',
-      icon: <CalmIcon />,
-      description: 'Dimmer lights, quieter sounds',
-      done: 'Calm mode on',
-      onClick: mat.turnCalmOn,
-    },
-    {
-      id: 'calm-mode-off',
-      label: 'Calm mode off',
-      icon: <ZapIcon />,
-      description: 'End calm mode',
-      done: 'Calm mode ended',
-      onClick: mat.turnCalmOff,
-    },
-    {
-      id: 'sound',
-      label: 'Sound',
-      icon: <SoundIcon />,
-      description: 'Play a friendly sound',
-      done: 'Playing sound…',
-      onClick: mat.playSound,
-    },
-    {
-      id: 'praise',
-      label: 'Praise',
-      icon: <PraiseIcon />,
-      description: 'Play a tune',
-      done: 'Good dog!',
-      onClick: mat.playPraise,
-    },
-    {
-      id: 'whistle',
-      label: 'Whistle',
-      icon: <WhistleIcon />,
-      description: 'Play recall whistle',
-      done: 'Whistling…',
-      onClick: mat.playWhistle,
-    },
+    { id: 1, label: 'Blue Zone', icon: <WhistleIcon />, description: 'Whistle with blue lights' },
+    { id: 2, label: 'Green Zone', icon: <SoundIcon />, description: 'Chime with green lights' },
+    { id: 3, label: 'Yellow Zone', icon: <SunIcon />, description: 'Double beep with yellow lights' },
+    { id: 4, label: 'Red Zone', icon: <ZapIcon />, description: 'Tune with red lights' },
   ]
 
   return (
@@ -96,6 +51,7 @@ function HomeScreen({ mat }) {
 
       <ScreenHeader title="Home">
         <div className="header-pills">
+          <ConnectionPill mat={mat} />
           <button
             className={`pill pill-power ${mat.powerOn ? 'pill-power-off' : 'pill-power-on'}`}
             disabled={!mat.live}
@@ -103,7 +59,6 @@ function HomeScreen({ mat }) {
           >
             {mat.powerOn ? 'Turn Off' : 'Turn On'}
           </button>
-          <ConnectionPill mat={mat} />
         </div>
       </ScreenHeader>
 
@@ -119,14 +74,16 @@ function HomeScreen({ mat }) {
             key={action.id}
             className="action-card"
             disabled={!mat.live}
-            onClick={() => runOnce(action.id, action.onClick)}
+            onClick={() => runOnce(action.id)}
           >
-            <span className="action-icon-area">
-              <span className="action-icon">{action.icon}</span>
-            </span>
-            <span className="action-label">{action.label}</span>
-            <span className="action-description" aria-live="polite">
-              {sent === action.id ? action.done : action.description}
+            <span className="action-content">
+              <span className="action-icon-area">
+                <span className="action-icon">{action.icon}</span>
+              </span>
+              <span className="action-label">{action.label}</span>
+              <span className="action-description" aria-live="polite">
+                {sent === action.id ? 'Playing…' : action.description}
+              </span>
             </span>
           </button>
         ))}

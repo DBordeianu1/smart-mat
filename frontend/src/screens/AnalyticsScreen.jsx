@@ -22,6 +22,8 @@ function batteryNote(battery) {
 }
 
 function playNote(hours, goal) {
+  // Under half a minute still shows as 0, so it counts as no data
+  if (formatHours(hours) === '0') return 'No play time recorded yet today.'
   if (hours >= goal) return 'Daily play goal reached!'
   if (hours >= goal / 2) return 'A little more play time left to reach your set goal!'
   return 'Plenty of play time left to reach your set goal.'

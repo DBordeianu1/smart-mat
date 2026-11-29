@@ -14,6 +14,13 @@
   --green-soft: #dcefe1;
   --info-bg: #dcebf2;
   --info-text: #3b86a8;
+  /* Zone names on Home, and the screen titles that match them. Follows the
+     size of a Home button: about 13% of its width or 18% of its height. */
+  --heading-size: clamp(
+    24px,
+    min(min(100vw, 1400px) * 0.065 - 5px, 9dvh - 33px),
+    80px
+  );
 }
 
 /* Keep room for the scroll bar so the layout doesn't shift between screens */
@@ -71,6 +78,20 @@ button:focus-visible,
   flex: 1;
 }
 
+/* Home fits the window, so it doesn't scroll: the cards shrink instead.
+   Phones are the exception (see Stacked Home below). */
+@media (min-width: 600px) {
+  .app:has(.home-screen) {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .app:has(.home-screen) .app-main,
+  .home-screen {
+    min-height: 0;
+  }
+}
+
 .screen {
   position: relative;
   display: flex;
@@ -86,11 +107,11 @@ button:focus-visible,
   justify-content: space-between;
   align-items: center;
   gap: 24px;
-  min-height: 150px;
+  min-height: clamp(90px, 15vmin, 180px);
 }
 
 .screen-header h1 {
-  font-size: 44px;
+  font-size: var(--heading-size);
   font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.1;
@@ -101,8 +122,8 @@ button:focus-visible,
 
 .paw-badge {
   flex-shrink: 0;
-  width: 150px;
-  height: 150px;
+  width: clamp(90px, 15vmin, 180px);
+  height: clamp(90px, 15vmin, 180px);
   object-fit: contain;
 }
 
@@ -113,10 +134,10 @@ button:focus-visible,
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-  padding: 8px 18px;
+  padding: 0.5em 1em;
   border: none;
   border-radius: 999px;
-  font-size: 22px;
+  font-size: clamp(18px, 3.2vmin, 32px);
   font-weight: 600;
 }
 
@@ -241,20 +262,23 @@ button:focus-visible,
 
 .action-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  grid-auto-rows: 1fr;
+  grid-template-columns: repeat(2, 1fr);
+  grid-auto-rows: minmax(0, 1fr);
   flex: 1;
+  min-height: 0;
   gap: 32px;
 }
 
+/* Each card is measured, and its content is sized from that (see below) */
 .action-card {
-  display: grid;
-  grid-template-rows: minmax(44px, 1fr) auto auto;
-  justify-items: start;
-  padding: 24px 24px 28px;
+  container-type: size;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
   background-color: var(--yellow);
   border: none;
-  border-radius: 18px;
+  border-radius: 28px;
   text-align: left;
   transition: transform 0.15s, background-color 0.15s, box-shadow 0.15s;
 }
@@ -271,24 +295,46 @@ button:focus-visible,
   background-color: color-mix(in srgb, var(--yellow) 55%, var(--cream));
 }
 
-.action-card:disabled > * {
+.action-card:disabled .action-content > * {
   opacity: 0.55;
 }
 
-/* The icon fills the space above the text, as a square */
+/* Text sizes follow the card's size. The padding is as roomy as it can be
+   while still leaving the icon at least --icon-min tall. The text sits at the
+   bottom left with the icon directly above it, no bigger than --icon-max. */
+.action-content {
+  --title: var(--heading-size);
+  --text: clamp(16px, min(6.5cqw, 9cqh), 40px);
+  --gap: 8px;
+  --icon-min: 72px;
+  --icon-max: clamp(80px, 16vmin, 200px);
+  --text-height: calc(var(--title) * 1.1 + var(--text) * 1.3 + var(--gap));
+  --pad: clamp(
+    12px,
+    calc((100cqh - var(--text-height) - var(--icon-min)) / 3),
+    min(8cqmin, 40px)
+  );
+  display: grid;
+  flex: 1;
+  align-self: stretch;
+  grid-template-rows: minmax(0, var(--icon-max)) auto auto;
+  align-content: end;
+  min-width: 0;
+  padding: var(--pad);
+}
+
 .action-icon-area {
   container-type: size;
-  align-self: stretch;
-  justify-self: stretch;
   min-height: 0;
+  margin-bottom: var(--pad);
 }
 
 .action-icon {
   display: flex;
   justify-content: center;
   align-items: center;
-  width: calc(min(100cqw, 100cqh) * 0.85);
-  height: calc(min(100cqw, 100cqh) * 0.85);
+  width: min(100cqw, 100cqh);
+  height: min(100cqw, 100cqh);
   background-color: white;
   border-radius: 50%;
 }
@@ -299,14 +345,15 @@ button:focus-visible,
 }
 
 .action-label {
-  margin-top: 18px;
-  font-size: 30px;
+  font-size: var(--title);
   font-weight: 700;
+  line-height: 1.1;
 }
 
 .action-description {
-  margin-top: 10px;
-  font-size: 16px;
+  margin-top: var(--gap);
+  font-size: var(--text);
+  line-height: 1.3;
   color: #514c3a;
 }
 
@@ -319,7 +366,7 @@ button:focus-visible,
   padding: 24px;
   background-color: white;
   border: 1.5px solid var(--card-border);
-  border-radius: 14px;
+  border-radius: 28px;
 }
 
 .card h2 {
@@ -328,8 +375,9 @@ button:focus-visible,
   margin: 0;
 }
 
-/* Slider titles match the Home card labels */
-.card.slider-card h2 {
+/* Slider and mode titles are larger than other card titles */
+.card.slider-card h2,
+.card.mode-card h2 {
   font-size: 30px;
 }
 
@@ -355,35 +403,105 @@ button:focus-visible,
 .settings-grid {
   display: grid;
   grid-template-columns: 1fr 2fr;
-  grid-template-rows: 1fr 1fr auto;
-  grid-auto-rows: auto;
-  flex: 1;
+  align-content: start;
   gap: 24px 32px;
 }
 
-.settings-grid .connection-card {
+.settings-side {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
   grid-row: span 3;
 }
 
-.settings-grid > :not(.connection-card) {
+/* Fills whatever height the right column has, less the gap and button below */
+.settings-side > .connection-card {
+  flex: 1;
+}
+
+.settings-grid > :not(.settings-side) {
   grid-column: 2;
 }
 
-.settings-grid > .card {
-  justify-content: center;
+/* Cards are as tall as their content, with the same padding on every side */
+.settings-grid > .card,
+.settings-side > .card {
+  padding: clamp(20px, 4vmin, 40px);
 }
 
 .settings-grid > .card,
-.settings-grid > .outline-button,
+.settings-side > *,
 .settings-stack > .card {
   transition: transform 0.15s;
 }
 
 .settings-grid > .card:hover,
-.settings-grid > .outline-button:hover,
+.settings-side > *:hover,
 .settings-stack > .card:hover {
   border-color: var(--card-border);
   transform: translateY(-2px);
+}
+
+/* Mode picker: radio buttons drawn as a row of pills */
+.mode-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.mode-option {
+  position: relative;
+  display: flex;
+  flex: 1;
+  cursor: pointer;
+}
+
+/* Hidden but still focusable, so the keyboard works */
+.mode-option input {
+  position: absolute;
+  opacity: 0;
+}
+
+.mode-option span {
+  flex: 1;
+  padding: 14px 16px;
+  border: 1.5px solid var(--card-border);
+  border-radius: 999px;
+  font-size: 20px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.mode-option input:checked + span {
+  background-color: var(--yellow);
+  border-color: var(--yellow);
+}
+
+/* Hover behaves like the tabs in the bottom bar */
+.mode-option span {
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+
+.mode-option:hover span {
+  background-color: var(--yellow-soft);
+  color: var(--navy);
+  transform: scale(1.06);
+}
+
+.mode-option input:checked + span {
+  color: var(--navy);
+}
+
+.mode-option:hover input:checked + span {
+  background-color: var(--yellow-deep);
+  border-color: var(--yellow-deep);
+}
+
+.mode-option input:focus-visible + span {
+  outline: 3px solid var(--navy);
+  outline-offset: 3px;
 }
 
 .settings-stack {
@@ -429,10 +547,12 @@ button:focus-visible,
   border-radius: 999px;
   font-size: 17px;
   font-weight: 600;
+  transition: transform 0.15s;
 }
 
 .primary-button:hover:not(:disabled) {
   background-color: var(--yellow-deep);
+  transform: scale(1.06);
 }
 
 .primary-button:disabled {
@@ -446,10 +566,6 @@ button:focus-visible,
   border-radius: 999px;
   font-size: 20px;
   font-weight: 500;
-}
-
-.outline-button:hover {
-  border-color: var(--navy);
 }
 
 .text-button {
@@ -702,35 +818,17 @@ button:focus-visible,
     padding: 24px 20px 108px;
   }
 
-  .screen-header h1 {
-    font-size: 36px;
-  }
-
-  .pill {
-    font-size: 20px;
-  }
-
   .action-grid {
-    grid-template-columns: repeat(2, 1fr);
     gap: 24px;
   }
 
-  .action-card {
-    padding: 20px 20px 24px;
-  }
-
-  .action-label {
-    margin-top: 14px;
+  .card.slider-card h2,
+  .card.mode-card h2 {
     font-size: 24px;
   }
 
-  .card.slider-card h2 {
-    font-size: 24px;
-  }
-
-  .action-description {
-    margin-top: 8px;
-    font-size: 14px;
+  .mode-option span {
+    font-size: 17px;
   }
 
   .screen {
@@ -739,51 +837,20 @@ button:focus-visible,
 
   .settings-grid {
     grid-template-columns: 1fr;
-    grid-template-rows: 1fr 1fr 1fr auto;
     gap: 20px;
   }
 
-  .settings-grid .connection-card {
-    grid-row: auto;
+  /* One column: the side column dissolves and Device Settings goes last */
+  .settings-side {
+    display: contents;
   }
 
-  .settings-grid > :not(.connection-card) {
+  .settings-side > .outline-button {
+    order: 1;
+  }
+
+  .settings-grid > :not(.settings-side) {
     grid-column: auto;
-  }
-
-  .connection-card {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 8px;
-  }
-
-  .connection-card .status-chip {
-    grid-column: 2;
-    grid-row: 1;
-    align-self: center;
-  }
-
-  .connection-text {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .connection-text h2 {
-    font-size: 21px;
-  }
-
-  .connection-model {
-    display: inline;
-    font-size: 14px;
-  }
-
-  .connection-model::after {
-    content: ' · ';
-  }
-
-  .connection-id {
-    display: inline;
-    font-size: 14px;
   }
 
   .text-button {
@@ -791,7 +858,6 @@ button:focus-visible,
   }
 
   .connection-actions {
-    grid-column: 1 / -1;
     padding-top: 12px;
   }
 
@@ -890,68 +956,18 @@ button:focus-visible,
   }
 
   .screen-header {
-    gap: 16px;
-    min-height: 110px;
-  }
-
-  .screen-header h1 {
-    font-size: 26px;
-  }
-
-  .paw-badge {
-    width: 110px;
-    height: 110px;
-  }
-
-  .pill {
-    padding: 4px 12px;
-    font-size: 14px;
+    gap: 12px;
   }
 
   .action-grid {
-    grid-template-columns: 1fr;
-    gap: 16px;
+    gap: 12px;
   }
 
-  .action-card {
-    padding: 16px;
-  }
-
-  .action-label {
-    margin-top: 12px;
+  .card.slider-card h2,
+  .card.mode-card h2 {
     font-size: 20px;
   }
 
-  .card.slider-card h2 {
-    font-size: 20px;
-  }
-
-  .action-description {
-    margin-top: 6px;
-    font-size: 13px;
-  }
-
-  .connection-card {
-    grid-template-columns: 1fr;
-  }
-
-  .connection-card .status-chip {
-    grid-column: 1;
-    justify-self: start;
-  }
-
-  .connection-text {
-    grid-row: 2;
-  }
-
-  .connection-model,
-  .connection-id {
-    display: block;
-  }
-
-  .connection-model::after {
-    content: none;
-  }
 
   .card {
     gap: 12px;
@@ -998,4 +1014,244 @@ button:focus-visible,
     width: 22px;
     height: 22px;
   }
+}
+
+/* Short windows: tighten Home so its cards still fit without scrolling */
+
+@media (max-height: 760px) {
+  .home-screen {
+    gap: 16px;
+  }
+
+  .home-screen .action-grid {
+    gap: 12px;
+  }
+}
+
+/* Stacked Home: on phones the buttons go in one column and the page scrolls */
+
+@media (max-width: 599px) {
+  .home-screen .action-grid {
+    grid-template-columns: 1fr;
+    grid-auto-rows: auto;
+  }
+
+  /* Name and description on the left, icon on the right. The cards take their
+     height from their content here, so they aren't measured. */
+  .home-screen .action-card {
+    container-type: normal;
+    min-height: auto;
+  }
+
+  .home-screen .action-content {
+    --text: 20px;
+    --pad: 22px;
+    grid-template-columns: 1fr 72px;
+    grid-template-rows: auto auto;
+    grid-auto-flow: dense;
+    column-gap: 16px;
+  }
+
+  .home-screen .action-icon-area {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    margin-bottom: 0;
+    height: 72px;
+  }
+
+  .home-screen .action-label {
+    align-self: end;
+  }
+
+  .home-screen .action-description {
+    align-self: start;
+  }
+}
+
+@media (max-width: 400px) {
+  .home-screen .action-content {
+    --text: 17px;
+  }
+}
+
+/* Stacked phone buttons aren't sized by the screen, so set the heading size */
+
+@media (max-width: 599px) {
+  :root {
+    --heading-size: 36px;
+  }
+}
+
+@media (max-width: 400px) {
+  :root {
+    --heading-size: 30px;
+  }
+}
+
+/* Stack the mode buttons on phones */
+
+@media (max-width: 599px) {
+  .mode-options {
+    flex-direction: column;
+  }
+}
+
+/* The connection status pill grows with the screen */
+.settings-screen .connection-card .status-chip {
+  padding: 0.4em 0.9em;
+  font-size: clamp(16px, 2.2vmin, 26px);
+}
+
+/* Every Settings card heading is one size that follows the screen width, and
+   the secondary text follows the heading: half of it, but never under 15px.
+   The Connect button and the line under the model name are a step smaller. */
+.settings-screen {
+  --card-title: clamp(22px, 2vw + 16px, 30px);
+  --card-small: max(15px, calc(var(--card-title) * 0.5));
+  --card-smaller: calc(var(--card-small) - 1px);
+}
+
+.settings-screen .settings-grid .card h2 {
+  font-size: var(--card-title);
+  line-height: 1.2;
+}
+
+.settings-screen .card .card-note,
+.settings-screen .connection-card .text-button {
+  font-size: var(--card-small);
+}
+
+.settings-screen .connection-card .connection-id,
+.settings-screen .connection-card .primary-button {
+  font-size: var(--card-smaller);
+}
+
+/* The model name and the yellow connect button match the Go to Device
+   Settings button */
+.settings-screen .connection-card .connection-model,
+.settings-screen .connection-card .primary-button {
+  font-size: 20px;
+}
+
+@media (max-width: 899px) {
+  .settings-screen .connection-card .connection-model,
+  .settings-screen .connection-card .primary-button {
+    font-size: 17px;
+  }
+}
+
+/* Always leave at least the card's own padding above the buttons. Where the
+   card is taller than its content, the space grows beyond this. */
+.settings-screen .connection-card .connection-actions {
+  padding-top: clamp(20px, 4vmin, 40px);
+}
+
+/* Underlined so it reads as clickable */
+.connection-card .text-button {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Held upright, Settings is one column at any width, Device Settings last */
+@media (orientation: portrait) {
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-side {
+    display: contents;
+  }
+
+  .settings-side > .outline-button {
+    order: 1;
+  }
+
+  .settings-grid > :not(.settings-side) {
+    grid-column: auto;
+  }
+}
+
+/* Profile: personal information card and log out button */
+.settings-stack > .card {
+  padding: clamp(20px, 4vmin, 40px);
+}
+
+.settings-screen .settings-stack > .card h2 {
+  font-size: var(--card-title);
+  line-height: 1.2;
+}
+
+.settings-stack > .outline-button {
+  transition: transform 0.15s;
+}
+
+.settings-stack > .outline-button:hover {
+  transform: translateY(-2px);
+}
+
+.profile-details {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+}
+
+.profile-details dt {
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.profile-details dd {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Analytics cards follow the Settings card rules: as tall as their content,
+   equal padding all round, the same heading and secondary text sizes, and one
+   column when the screen is held upright */
+.analytics-screen {
+  --card-title: clamp(22px, 2vw + 16px, 30px);
+  --card-small: max(15px, calc(var(--card-title) * 0.5));
+}
+
+.analytics-screen .stat-grid {
+  flex: none;
+}
+
+.analytics-screen .stat-grid .stat-card {
+  padding: clamp(20px, 4vmin, 40px);
+}
+
+.analytics-screen .stat-card .stat-label {
+  font-size: var(--card-title);
+  line-height: 1.2;
+}
+
+.analytics-screen .stat-card .stat-note {
+  font-size: var(--card-small);
+}
+
+@media (orientation: portrait) {
+  .analytics-screen .stat-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Side by side, the Analytics cards fill the rest of the window's height */
+@media (min-width: 900px) and (orientation: landscape) {
+  .analytics-screen .stat-grid {
+    flex: 1;
+  }
+}
+
+/* Analytics cards lift on hover like the Settings and Profile ones */
+.stat-card {
+  transition: transform 0.15s;
+}
+
+.stat-card:hover {
+  transform: translateY(-2px);
 }
