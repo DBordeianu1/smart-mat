@@ -4,17 +4,24 @@ import { loadJSON, saveJSON } from '../storage.js'
 
 const BANNER_KEY = 'smartmat.dismissedBanners'
 
-// Full-width information banner. Each banner id is dismissed on its own
-// and stays dismissed.
+// Dismissals only count for the version of the app they were made in
+function loadDismissed() {
+  const saved = loadJSON(BANNER_KEY, {})
+  return saved.build === __BUILD_ID__ ? saved.ids : {}
+}
+
+// Full-width information banner. Each banner id is dismissed on its own and
+// stays dismissed until the app is updated.
 function InfoBanner({ id, children }) {
-  const [dismissed, setDismissed] = useState(() => loadJSON(BANNER_KEY, {}))
+  const [dismissed, setDismissed] = useState(loadDismissed)
 
   if (dismissed[id]) return null
 
   function dismiss() {
-    const next = { ...dismissed, [id]: true }
-    setDismissed(next)
-    saveJSON(BANNER_KEY, next)
+    // Read again, so another banner's dismissal isn't overwritten
+    const ids = { ...loadDismissed(), [id]: true }
+    setDismissed(ids)
+    saveJSON(BANNER_KEY, { build: __BUILD_ID__, ids })
   }
 
   return (
