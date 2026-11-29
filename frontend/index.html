@@ -2,7 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/logo.png" />
+    <link id="favicon" rel="icon" type="image/png" href="/logo.png" />
+    <script>
+      // Swap the tab icon to match the device's light or dark mode
+      {
+        const dark = window.matchMedia('(prefers-color-scheme: dark)')
+        const icon = document.getElementById('favicon')
+        const update = () => {
+          icon.href = dark.matches ? '/dark-mode-logo.png' : '/logo.png'
+        }
+        dark.addEventListener('change', update)
+        update()
+      }
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
