@@ -1241,3 +1241,58 @@ button:focus-visible,
 .stat-card:hover {
   transform: translateY(-2px);
 }
+
+/* Side by side, Settings and Profile reach down as far as Home and Analytics,
+   so every page has the same space above the bottom menu */
+@media (min-width: 900px) and (orientation: landscape) {
+  .settings-screen .settings-grid {
+    flex: 1;
+    align-content: stretch;
+  }
+
+  .settings-grid > .card {
+    justify-content: center;
+  }
+
+  .settings-side > .profile-card {
+    flex: 1;
+  }
+}
+
+/* One spacing between cards on every page, and the same between the last card
+   and the bottom menu. The menu's height is set here so it can be allowed for:
+   its tabs, plus 16px above and below them and a 1px border. */
+:root {
+  --card-gap: 24px;
+  --tab-height: 60px;
+}
+
+.tab {
+  height: var(--tab-height);
+}
+
+.app {
+  padding-bottom: calc(
+    var(--tab-height) + 33px + var(--card-gap) + env(safe-area-inset-bottom)
+  );
+}
+
+.app .action-grid,
+.app .settings-grid,
+.app .settings-side,
+.app .stat-grid {
+  gap: var(--card-gap);
+}
+
+@media (max-width: 899px) {
+  :root {
+    --tab-height: 56px;
+  }
+}
+
+@media (max-width: 400px) {
+  :root {
+    --card-gap: 16px;
+    --tab-height: 46px;
+  }
+}
