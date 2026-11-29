@@ -37,6 +37,13 @@ const int LED_COUNT = 300;
 const int SPEAKER_PIN = 25;
 
 const int SENSOR_COUNT = 4;
+const int GAME_LEDS_PER_PAD = 25;
+const uint8_t GAME_PAD_COLORS[SENSOR_COUNT][3] = {
+  {255, 170, 20},
+  {255, 0, 0},
+  {0, 255, 40},
+  {0, 70, 255}
+};
 
 const int PRESSURE_PINS[SENSOR_COUNT] = {
   34, // Sensor 1
@@ -46,10 +53,15 @@ const int PRESSURE_PINS[SENSOR_COUNT] = {
 };
 
 // Change these only if the Serial Monitor readings require it.
-const int PRESSURE_ON_THRESHOLD = 900;
+const int PRESSURE_ON_THRESHOLD = 750;
 const int PRESSURE_OFF_THRESHOLD = 600;
 
 const unsigned long PRESSURE_DEBOUNCE_MS = 80;
+const unsigned long DOUBLE_TAP_MS = 700;
+const unsigned long PAD_BLINK_STEP_MS = 120;
+const unsigned long CALM_WAVE_FRAME_MS = 18;
+const int CALM_WAVE_STEP_PIXELS = 9;
+const int CALM_WAVE_TAIL_PIXELS = 45;
 
 // How long the strip stays lit for a flash with no sound (the Lights button and
 // switching calm mode), to match a normal tap on a pressure pad. Flashes with a
@@ -71,8 +83,8 @@ WebSocketsServer webSocket(8080);
 bool lightsOn = false;
 bool calmOn = false;
 
-// The mat starts off. While off it ignores action commands and the pressure pads.
-bool matOn = false;
+// The mat starts on so the pressure pads work without the app.
+bool matOn = true;
 
 int brightness = 80;
 
@@ -103,6 +115,36 @@ unsigned long sensorCandidateSince[SENSOR_COUNT] = {
 // 0 = no sensor
 // 1–4 = active pressure sensor
 int activeSensor = 0;
+int gameTarget = 0;  // Zero means Game Mode is off.
+
+bool awaitingSecondTap[SENSOR_COUNT] = {};
+unsigned long lastPadPress[SENSOR_COUNT] = {};
+int blinkingPad = 0;
+unsigned int padBlinkStep = 0;
+unsigned long padBlinkStepStarted = 0;
+bool drawingPadBlink = false;
+
+bool calmWaveActive = false;
+uint8_t calmWaveRed = 0;
+uint8_t calmWaveGreen = 0;
+uint8_t calmWaveBlue = 0;
+int calmWaveHead = 0;
+unsigned long lastCalmWaveFrame = 0;
+
+void updateCalmWave();
+
+void waitWithCalmWave(unsigned long durationMs) {
+  if (!calmWaveActive) {
+    delay(durationMs);
+    return;
+  }
+
+  unsigned long started = millis();
+  while (millis() - started < durationMs) {
+    updateCalmWave();
+    delay(1);
+  }
+}
 
 // Calm mode makes everything gentler: lights dimmer and sounds quieter.
 // This is the share of the normal brightness and volume that calm mode uses.
@@ -141,6 +183,10 @@ void playToneWithVolume(int frequency, int durationMs) {
 
     dacWrite(SPEAKER_PIN, 0);
     delayMicroseconds(halfPeriodUs);
+
+    if (calmWaveActive) {
+      updateCalmWave();
+    }
   }
 
   stopSpeaker();
@@ -149,43 +195,43 @@ void playToneWithVolume(int frequency, int durationMs) {
 // Sensor 1: gentle rising chime.
 void playSensor1Sound() {
   playToneWithVolume(600, 120);
-  delay(40);
+  waitWithCalmWave(40);
   playToneWithVolume(800, 160);
 }
 
 // Sensor 2: friendly double beep.
 void playSensor2Sound() {
   playToneWithVolume(700, 140);
-  delay(90);
+  waitWithCalmWave(90);
   playToneWithVolume(700, 140);
 }
 
 // Sensor 3: low-high-low pattern.
 void playSensor3Sound() {
   playToneWithVolume(550, 100);
-  delay(40);
+  waitWithCalmWave(40);
   playToneWithVolume(750, 130);
-  delay(40);
+  waitWithCalmWave(40);
   playToneWithVolume(550, 100);
 }
 
 // Sensor 4: three short beeps.
 void playSensor4Sound() {
   playToneWithVolume(650, 90);
-  delay(60);
+  waitWithCalmWave(60);
   playToneWithVolume(650, 90);
-  delay(60);
+  waitWithCalmWave(60);
   playToneWithVolume(650, 90);
 }
 
 // Praise: bright four-note rising "good dog" tune (C5, E5, G5, C6).
 void playPraiseSound() {
   playToneWithVolume(523, 110);
-  delay(30);
+  waitWithCalmWave(30);
   playToneWithVolume(659, 110);
-  delay(30);
+  waitWithCalmWave(30);
   playToneWithVolume(784, 110);
-  delay(30);
+  waitWithCalmWave(30);
   playToneWithVolume(1047, 260);
 }
 
@@ -229,11 +275,71 @@ void playSensorSound(int sensorNumber) {
 // LEDs
 // --------------------------------------------------
 
+void drawCalmWave() {
+  int level = withCalm(brightness);
+  strip.clear();
+
+  int firstPixel = max(0, calmWaveHead - CALM_WAVE_TAIL_PIXELS + 1);
+  int lastPixel = min(calmWaveHead, LED_COUNT - 1);
+
+  for (int pixel = firstPixel; pixel <= lastPixel; pixel++) {
+    int tailLevel = CALM_WAVE_TAIL_PIXELS - (calmWaveHead - pixel);
+    int scale = level * tailLevel;
+    int divisor = 100 * CALM_WAVE_TAIL_PIXELS;
+    strip.setPixelColor(pixel, strip.Color(
+      calmWaveRed * scale / divisor,
+      calmWaveGreen * scale / divisor,
+      calmWaveBlue * scale / divisor
+    ));
+  }
+
+  strip.show();
+}
+
+void updateCalmWave() {
+  unsigned long now = millis();
+
+  if (!calmWaveActive || now - lastCalmWaveFrame < CALM_WAVE_FRAME_MS) {
+    return;
+  }
+
+  lastCalmWaveFrame = now;
+  calmWaveHead += CALM_WAVE_STEP_PIXELS;
+  if (calmWaveHead >= LED_COUNT + CALM_WAVE_TAIL_PIXELS - 1) {
+    calmWaveHead = 0;
+  }
+
+  drawCalmWave();
+}
+
 void setStripColor(
   uint8_t red,
   uint8_t green,
   uint8_t blue
 ) {
+  if (gameTarget != 0) {
+    return;
+  }
+
+  if (blinkingPad != 0 && !drawingPadBlink) {
+    return;
+  }
+
+  if (calmOn && !drawingPadBlink) {
+    if (!calmWaveActive) {
+      calmWaveHead = 0;
+    }
+
+    calmWaveActive = true;
+    calmWaveRed = red;
+    calmWaveGreen = green;
+    calmWaveBlue = blue;
+    lastCalmWaveFrame = millis();
+    drawCalmWave();
+    return;
+  }
+
+  calmWaveActive = false;
   int level = withCalm(brightness);
 
   int adjustedRed =
@@ -259,55 +365,33 @@ void setStripColor(
 }
 
 void turnLightsOff() {
+  if (gameTarget != 0) {
+    return;
+  }
+
+  if (blinkingPad != 0 && !drawingPadBlink) {
+    return;
+  }
+
+  calmWaveActive = false;
   strip.clear();
   strip.show();
 }
 
-// Calm mode's look: a soft blue.
-void showCalmColor() {
-  setStripColor(15, 55, 170);
-}
-
 // The strip is off unless lights are switched on (or flashing).
 // Calm mode doesn't turn lights on. It only changes how they look
-// when they are on: soft blue instead of bright warm yellow.
+// when they are on: a dim travelling wave.
 void showNormalLights() {
   if (!lightsOn) {
     turnLightsOff();
     return;
   }
 
-  if (calmOn) {
-    showCalmColor();
-  } else {
-    // Normal warm-yellow light.
-    setStripColor(255, 170, 25);
-  }
+  setStripColor(255, 170, 25);
 }
 
-// Each pressure pad has its own colour. In calm mode every pad shows its own
-// soft shade of blue instead.
+// Each pressure pad keeps its assigned colour in both modes.
 void showSensorColor(int sensorNumber) {
-  if (calmOn) {
-    switch (sensorNumber) {
-      case 1:
-        setStripColor(70, 150, 230);
-        return;
-
-      case 2:
-        setStripColor(10, 20, 110);
-        return;
-
-      case 3:
-        setStripColor(0, 110, 190);
-        return;
-
-      case 4:
-        setStripColor(60, 70, 220);
-        return;
-    }
-  }
-
   switch (sensorNumber) {
     case 1:
       // Sensor 1: yellow.
@@ -335,21 +419,59 @@ void showSensorColor(int sensorNumber) {
   }
 }
 
+// The two blinks alternate between dark and the triggering pad's colour.
+void drawPadBlinkStep() {
+  drawingPadBlink = true;
+
+  if (padBlinkStep % 2 == 0) {
+    turnLightsOff();
+  } else {
+    showSensorColor(blinkingPad);
+  }
+
+  drawingPadBlink = false;
+}
+
+void startPadBlink(int padNumber) {
+  blinkingPad = padNumber;
+  padBlinkStep = 0;
+  padBlinkStepStarted = millis();
+  drawPadBlinkStep();
+}
+
+void updatePadBlink() {
+  if (blinkingPad == 0 || millis() - padBlinkStepStarted < PAD_BLINK_STEP_MS) {
+    return;
+  }
+
+  padBlinkStepStarted = millis();
+  padBlinkStep++;
+
+  if (padBlinkStep < 4) {
+    drawPadBlinkStep();
+    return;
+  }
+
+  blinkingPad = 0;
+
+  if (activeSensor != 0) {
+    showSensorColor(activeSensor);
+  } else {
+    showNormalLights();
+  }
+}
+
 // Lights the strip in the given colour, then puts it back how it was. With an
 // `action` (a sound) the lights last exactly as long as the action. Without one,
-// they last FLASH_MS. In calm mode it uses the calm colour instead, a shade of
-// blue that is different for each button.
+// they last FLASH_MS. Calm mode animates the same colour as a wave.
 // While a pressure pad is lighting the strip, it only runs `action`.
 void flashLightsDuring(
   void (*action)(),
   uint8_t red,
   uint8_t green,
-  uint8_t blue,
-  uint8_t calmRed,
-  uint8_t calmGreen,
-  uint8_t calmBlue
+  uint8_t blue
 ) {
-  if (activeSensor != 0) {
+  if (gameTarget != 0 || activeSensor != 0) {
     if (action != nullptr) {
       action();
     }
@@ -361,28 +483,81 @@ void flashLightsDuring(
 
   lightsOn = true;
 
-  if (calmOn) {
-    setStripColor(calmRed, calmGreen, calmBlue);
-  } else {
-    setStripColor(red, green, blue);
-  }
+  setStripColor(red, green, blue);
 
   if (action != nullptr) {
     // The lights stay on exactly as long as the sound.
     action();
   } else {
     // No sound: hold the flash for FLASH_MS.
-    delay(FLASH_MS);
+    waitWithCalmWave(FLASH_MS);
   }
 
   lightsOn = lightsWereOn;
   showNormalLights();
 }
 
-// The Lights button, and the flash when calm mode is switched: warm yellow,
-// or soft royal blue in calm mode.
+// The Lights button and mode-change flash use warm yellow.
 void flashLights() {
-  flashLightsDuring(nullptr, 255, 170, 25, 15, 55, 170);
+  flashLightsDuring(nullptr, 255, 170, 25);
+}
+
+// --------------------------------------------------
+// Game Mode
+// --------------------------------------------------
+
+void showGameTarget() {
+  int padIndex = gameTarget - 1;
+  const uint8_t *color = GAME_PAD_COLORS[padIndex];
+  uint32_t pixelColor = strip.Color(
+    color[0] * brightness / 100,
+    color[1] * brightness / 100,
+    color[2] * brightness / 100
+  );
+
+  // Use only the first 100 LEDs on the uncut test strip.
+  strip.clear();
+  int firstPixel = padIndex * GAME_LEDS_PER_PAD;
+  for (int pixel = firstPixel; pixel < firstPixel + GAME_LEDS_PER_PAD; pixel++) {
+    strip.setPixelColor(pixel, pixelColor);
+  }
+  strip.show();
+}
+
+void nextGameTarget() {
+  int previousTarget = gameTarget;
+  if (previousTarget == 0) {
+    gameTarget = random(1, SENSOR_COUNT + 1);
+  } else {
+    gameTarget = random(1, SENSOR_COUNT);
+    if (gameTarget >= previousTarget) {
+      gameTarget++;
+    }
+  }
+
+  showGameTarget();
+}
+
+void setGameMode(bool enabled) {
+  if (enabled == (gameTarget != 0)) {
+    return;
+  }
+
+  if (enabled) {
+    blinkingPad = 0;
+    calmWaveActive = false;
+    for (int i = 0; i < SENSOR_COUNT; i++) {
+      awaitingSecondTap[i] = false;
+    }
+    nextGameTarget();
+  } else {
+    gameTarget = 0;
+    if (activeSensor != 0) {
+      showSensorColor(activeSensor);
+    } else {
+      showNormalLights();
+    }
+  }
 }
 
 // --------------------------------------------------
@@ -466,6 +641,8 @@ void printSensorChange(
 
 void updatePressureSensors() {
   bool stateChanged = false;
+  int doubleTappedPad = 0;
+  bool gameTargetPressed = false;
 
   for (int i = 0; i < SENSOR_COUNT; i++) {
     int rawValue = analogRead(PRESSURE_PINS[i]);
@@ -481,6 +658,23 @@ void updatePressureSensors() {
     if (sensorPressed[i] != oldState) {
       stateChanged = true;
       printSensorChange(i, rawValue);
+
+      // Only a new debounced press can count as a tap.
+      if (sensorPressed[i] && gameTarget == i + 1) {
+        gameTargetPressed = true;
+      }
+
+      if (sensorPressed[i] && gameTarget == 0) {
+        unsigned long now = millis();
+
+        if (awaitingSecondTap[i] && now - lastPadPress[i] <= DOUBLE_TAP_MS) {
+          doubleTappedPad = i + 1;
+          awaitingSecondTap[i] = false;
+        } else {
+          awaitingSecondTap[i] = true;
+          lastPadPress[i] = now;
+        }
+      }
     }
   }
 
@@ -504,6 +698,15 @@ void updatePressureSensors() {
 
   activeSensor = newActiveSensor;
 
+  if (gameTarget != 0) {
+    reportPressureState();
+    if (gameTargetPressed) {
+      playPraiseSound();
+      nextGameTarget();
+    }
+    return;
+  }
+
   if (activeSensorChanged) {
     if (activeSensor == 0) {
       Serial.println("All pressure sensors released.");
@@ -515,6 +718,10 @@ void updatePressureSensors() {
       showSensorColor(activeSensor);
       playSensorSound(activeSensor);
     }
+  }
+
+  if (doubleTappedPad != 0) {
+    startPadBlink(doubleTappedPad);
   }
 
   reportPressureState();
@@ -536,10 +743,13 @@ void setMatPower(bool on) {
     stopSpeaker();
 
     activeSensor = 0;
+    blinkingPad = 0;
+    gameTarget = 0;
 
     for (int i = 0; i < SENSOR_COUNT; i++) {
       sensorPressed[i] = false;
       sensorCandidate[i] = false;
+      awaitingSecondTap[i] = false;
     }
 
     turnLightsOff();
@@ -630,6 +840,12 @@ void handleCommand(
       );
       break;
 
+    case 'G':
+      if (command == "G1" || command == "G0") {
+        setGameMode(command == "G1");
+      }
+      break;
+
     case 'L':
       lightsOn =
         command.length() > 1 &&
@@ -649,40 +865,46 @@ void handleCommand(
         // A pad is lighting the strip: recolour it for the new mode.
         showSensorColor(activeSensor);
       } else {
-        // Flash the lights in the new look (soft blue, or normal yellow), so
+        // Flash the lights in the new look (a wave or a solid light), so
         // the user can see which mode the mat is in now.
         flashLights();
       }
       break;
 
     case 'S':
-      // Sound: green, or light sky blue in calm mode.
-      flashLightsDuring(playSensor1Sound, 0, 255, 40, 70, 150, 230);
+      // Sound: green.
+      flashLightsDuring(playSensor1Sound, 0, 255, 40);
       break;
 
     case 'W':
-      // Whistle: red, or deep navy blue in calm mode.
-      flashLightsDuring(playWhistleSound, 255, 0, 0, 10, 20, 110);
+      // Whistle: red.
+      flashLightsDuring(playWhistleSound, 255, 0, 0);
       break;
 
     case 'P':
-      // Praise: purple, or bright indigo blue in calm mode.
-      flashLightsDuring(playPraiseSound, 160, 40, 255, 60, 70, 220);
+      // Praise: purple.
+      flashLightsDuring(playPraiseSound, 160, 40, 255);
       break;
 
     case 'F':
       flashLights();
       break;
 
-    case 'X':
+    case 'X': {
+      bool stoppingGame = gameTarget != 0;
+      gameTarget = 0;
       lightsOn = false;
       calmOn = false;
       stopSpeaker();
 
-      if (activeSensor == 0) {
+      if (activeSensor == 0 || stoppingGame) {
         turnLightsOff();
+      } else if (calmWaveActive) {
+        showSensorColor(activeSensor);
       }
       break;
+
+    }
 
     case 'V':
       if (command.length() > 1) {
@@ -706,7 +928,9 @@ void handleCommand(
           100
         );
 
-        if (activeSensor != 0) {
+        if (gameTarget != 0) {
+          showGameTarget();
+        } else if (activeSensor != 0) {
           showSensorColor(activeSensor);
         } else {
           showNormalLights();
@@ -762,6 +986,12 @@ void webSocketEvent(
 // Wi-Fi
 // --------------------------------------------------
 
+const unsigned long WIFI_RETRY_MS = 15000;
+unsigned long lastWiFiAttempt = 0;
+bool wifiWasConnected = false;
+bool webSocketStarted = false;
+bool mdnsStarted = false;
+
 void connectToWiFi() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(HOSTNAME);
@@ -771,13 +1001,36 @@ void connectToWiFi() {
   Serial.println("\"");
 
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  lastWiFiAttempt = millis();
+}
 
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
+void updateWiFi() {
+  if (WiFi.status() != WL_CONNECTED) {
+    if (wifiWasConnected) {
+      Serial.println("Wi-Fi disconnected.");
+      wifiWasConnected = false;
+      lastWiFiAttempt = millis();
+
+      if (mdnsStarted) {
+        MDNS.end();
+        mdnsStarted = false;
+      }
+    }
+
+    if (millis() - lastWiFiAttempt >= WIFI_RETRY_MS) {
+      Serial.println("Retrying Wi-Fi connection...");
+      lastWiFiAttempt = millis();
+      WiFi.reconnect();
+    }
+
+    return;
   }
 
-  Serial.println();
+  if (wifiWasConnected) {
+    return;
+  }
+
+  wifiWasConnected = true;
   Serial.println("Wi-Fi connection successful!");
 
   Serial.print("SSID: ");
@@ -790,7 +1043,8 @@ void connectToWiFi() {
   Serial.print("IP address: ");
   Serial.println(WiFi.localIP());
 
-  if (MDNS.begin(HOSTNAME)) {
+  mdnsStarted = MDNS.begin(HOSTNAME);
+  if (mdnsStarted) {
     MDNS.addService("ws", "tcp", 8080);
 
     Serial.print("Mat hostname: ");
@@ -804,6 +1058,16 @@ void connectToWiFi() {
     Serial.println(".local:8080");
   } else {
     Serial.println("Could not start mDNS.");
+  }
+
+  if (!webSocketStarted) {
+    webSocket.begin();
+    webSocket.onEvent(webSocketEvent);
+
+    Serial.println(
+      "WebSocket server started on port 8080."
+    );
+    webSocketStarted = true;
   }
 }
 
@@ -829,13 +1093,6 @@ void setup() {
 
   connectToWiFi();
 
-  webSocket.begin();
-  webSocket.onEvent(webSocketEvent);
-
-  Serial.println(
-    "WebSocket server started on port 8080."
-  );
-
   Serial.println("Pressure sensor assignments:");
   Serial.println("Sensor 1: GPIO 34, yellow");
   Serial.println("Sensor 2: GPIO 35, red");
@@ -849,21 +1106,17 @@ void setup() {
 // --------------------------------------------------
 
 void loop() {
-  webSocket.loop();
+  if (webSocketStarted && wifiWasConnected) {
+    webSocket.loop();
+  }
 
   if (matOn) {
     updatePressureSensors();
+    updatePadBlink();
+    updateCalmWave();
   }
 
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.println(
-      "Wi-Fi disconnected. Reconnecting..."
-    );
-
-    WiFi.disconnect();
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    delay(1000);
-  }
+  updateWiFi();
 
   delay(5);
 }
