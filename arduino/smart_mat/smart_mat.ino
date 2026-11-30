@@ -36,6 +36,10 @@ const int LED_COUNT = 300;
 
 const int SPEAKER_PIN = 25;
 
+// Game Mode is switched off while regular and calm mode are tested.
+// Set this to true to bring it back.
+const bool GAME_MODE_ENABLED = false;
+
 const int SENSOR_COUNT = 4;
 const int GAME_LEDS_PER_PAD = 25;
 const uint8_t GAME_PAD_COLORS[SENSOR_COUNT][3] = {
@@ -60,7 +64,7 @@ const unsigned long PRESSURE_DEBOUNCE_MS = 80;
 const unsigned long DOUBLE_TAP_MS = 700;
 const unsigned long PAD_BLINK_STEP_MS = 120;
 const unsigned long CALM_WAVE_FRAME_MS = 18;
-const int CALM_WAVE_STEP_PIXELS = 9;
+const int CALM_WAVE_STEP_PIXELS = 4;
 const int CALM_WAVE_TAIL_PIXELS = 45;
 
 // How long the strip stays lit for a flash with no sound (switching calm mode),
@@ -160,9 +164,8 @@ int withCalm(int level) {
 // --------------------------------------------------
 
 void stopSpeaker() {
-  // Keep the DAC silent while no sound is playing.
-  // This helps reduce idle static from the amplifier.
-  dacWrite(SPEAKER_PIN, 0);
+  // Disable the ESP32 audio output between tones to test for idle noise.
+  dacDisable(SPEAKER_PIN);
 }
 
 void playToneWithVolume(int frequency, int durationMs) {
@@ -841,6 +844,11 @@ void handleCommand(
       break;
 
     case 'G':
+      if (!GAME_MODE_ENABLED) {
+        Serial.println("Game Mode is disabled, ignoring command.");
+        break;
+      }
+
       if (command == "G1" || command == "G0") {
         setGameMode(command == "G1");
       }
