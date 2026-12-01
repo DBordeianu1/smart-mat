@@ -1,13 +1,13 @@
 // Smart Mat – ESP32 Prototype 2
 //
 // Pressure sensors:
-//   Sensor 1 -> GPIO 34 -> Yellow
-//   Sensor 2 -> GPIO 35 -> Red
+//   Sensor 1 -> GPIO 34 -> Red
+//   Sensor 2 -> GPIO 35 -> Blue
 //   Sensor 3 -> GPIO 33 -> Green
-//   Sensor 4 -> GPIO 32 -> Blue
+//   Sensor 4 -> GPIO 32 -> Yellow
 //
 // Outputs:
-//   WS2812 LED strip DIN -> GPIO 18
+//   WS2812 LED strip DIN -> GPIO 26
 //   Speaker amplifier IN -> GPIO 25
 //
 // secrets.h must contain:
@@ -19,6 +19,7 @@
 #include <ESPmDNS.h>
 #include <WebSocketsServer.h>
 #include <Adafruit_NeoPixel.h>
+#include <esp_timer.h>
 #include "secrets.h"
 
 // --------------------------------------------------
@@ -32,21 +33,23 @@ const int LED_PIN = 26;
 
 // Keep this equal to the number that currently lights
 // your entire LED strip.
-const int LED_COUNT = 300;
+const int LED_COUNT = 100;
 
 const int SPEAKER_PIN = 25;
 
-// Game Mode is switched off while regular and calm mode are tested.
-// Set this to true to bring it back.
-const bool GAME_MODE_ENABLED = false;
+// Set this to false to switch Game Mode off while testing the other modes.
+const bool GAME_MODE_ENABLED = true;
 
 const int SENSOR_COUNT = 4;
-const int GAME_LEDS_PER_PAD = 25;
+// Each pad's section of the strip, in sensor order. 0 is the first LED from the
+// data wire. Along the strip: blue 18, red 30, yellow 28, then green 24.
+const int GAME_PAD_FIRST_LED[SENSOR_COUNT] = {18, 0, 76, 48};
+const int GAME_PAD_LED_COUNT[SENSOR_COUNT] = {30, 18, 24, 28};
 const uint8_t GAME_PAD_COLORS[SENSOR_COUNT][3] = {
-  {255, 170, 20},
   {255, 0, 0},
+  {0, 70, 255},
   {0, 255, 40},
-  {0, 70, 255}
+  {255, 170, 20}
 };
 
 const int PRESSURE_PINS[SENSOR_COUNT] = {
@@ -61,10 +64,12 @@ const int PRESSURE_ON_THRESHOLD = 750;
 const int PRESSURE_OFF_THRESHOLD = 600;
 
 const unsigned long PRESSURE_DEBOUNCE_MS = 80;
-const unsigned long DOUBLE_TAP_MS = 700;
-const unsigned long PAD_BLINK_STEP_MS = 120;
+
+// A pad that is held down turns its light off after this long. Release the pad
+// and press it again to light it again.
+const unsigned long PAD_LIGHT_TIMEOUT_MS = 5000;
 const unsigned long CALM_WAVE_FRAME_MS = 18;
-const int CALM_WAVE_STEP_PIXELS = 4;
+const int CALM_WAVE_STEP_PIXELS = 2;
 const int CALM_WAVE_TAIL_PIXELS = 45;
 
 // How long the strip stays lit for a flash with no sound (switching calm mode),
@@ -119,16 +124,13 @@ unsigned long sensorCandidateSince[SENSOR_COUNT] = {
 // 0 = no sensor
 // 1–4 = active pressure sensor
 int activeSensor = 0;
+unsigned long padLitSince = 0;
+bool padLightTimedOut = false;
 int gameTarget = 0;  // Zero means Game Mode is off.
 
-bool awaitingSecondTap[SENSOR_COUNT] = {};
-unsigned long lastPadPress[SENSOR_COUNT] = {};
-int blinkingPad = 0;
-unsigned int padBlinkStep = 0;
-unsigned long padBlinkStepStarted = 0;
-bool drawingPadBlink = false;
-
 bool calmWaveActive = false;
+// The lights are due to go off once the current wave has crossed the strip.
+bool calmWaveFinishing = false;
 uint8_t calmWaveRed = 0;
 uint8_t calmWaveGreen = 0;
 uint8_t calmWaveBlue = 0;
@@ -150,13 +152,19 @@ void waitWithCalmWave(unsigned long durationMs) {
   }
 }
 
-// Calm mode makes everything gentler: lights dimmer and sounds quieter.
-// This is the share of the normal brightness and volume that calm mode uses.
+// Calm mode makes sounds quieter. This is the share of the normal volume that
+// calm mode uses.
 const int CALM_LEVEL_PERCENT = 20;
 
-// Scales a brightness or volume (0-100) down while calm mode is on.
+// Scales a volume (0-100) down while calm mode is on.
 int withCalm(int level) {
   return calmOn ? (level * CALM_LEVEL_PERCENT) / 100 : level;
+}
+
+// Calm mode always lights the strip at full brightness, whatever the app's
+// brightness is set to.
+int lightLevel() {
+  return calmOn ? 100 : brightness;
 }
 
 // --------------------------------------------------
@@ -168,6 +176,18 @@ void stopSpeaker() {
   dacDisable(SPEAKER_PIN);
 }
 
+// The square wave is toggled by a timer rather than by the main loop. Sending a
+// frame to the strip takes about 3 ms, which would otherwise break up the tone
+// whenever the calm wave is animating.
+esp_timer_handle_t toneTimer = nullptr;
+volatile uint8_t toneLevel = 0;
+volatile bool toneHigh = false;
+
+void toggleSpeaker(void *) {
+  toneHigh = !toneHigh;
+  dacWrite(SPEAKER_PIN, toneHigh ? toneLevel : 0);
+}
+
 void playToneWithVolume(int frequency, int durationMs) {
   if (volume <= 0 || frequency <= 0 || durationMs <= 0) {
     stopSpeaker();
@@ -177,21 +197,23 @@ void playToneWithVolume(int frequency, int durationMs) {
   int outputLevel = map(withCalm(volume), 0, 100, 0, 255);
   outputLevel = constrain(outputLevel, 0, 255);
 
-  unsigned long halfPeriodUs = 500000UL / frequency;
-  unsigned long startTime = millis();
-
-  while (millis() - startTime < (unsigned long)durationMs) {
-    dacWrite(SPEAKER_PIN, outputLevel);
-    delayMicroseconds(halfPeriodUs);
-
-    dacWrite(SPEAKER_PIN, 0);
-    delayMicroseconds(halfPeriodUs);
-
-    if (calmWaveActive) {
-      updateCalmWave();
-    }
+  if (toneTimer == nullptr) {
+    esp_timer_create_args_t timerArgs = {};
+    timerArgs.callback = toggleSpeaker;
+    timerArgs.name = "tone";
+    esp_timer_create(&timerArgs, &toneTimer);
   }
 
+  toneLevel = outputLevel;
+  toneHigh = false;
+
+  unsigned long halfPeriodUs = 500000UL / frequency;
+  esp_timer_start_periodic(toneTimer, halfPeriodUs);
+
+  // Keeps the calm wave moving while the timer plays the tone.
+  waitWithCalmWave(durationMs);
+
+  esp_timer_stop(toneTimer);
   stopSpeaker();
 }
 
@@ -279,7 +301,7 @@ void playSensorSound(int sensorNumber) {
 // --------------------------------------------------
 
 void drawCalmWave() {
-  int level = withCalm(brightness);
+  int level = lightLevel();
   strip.clear();
 
   int firstPixel = max(0, calmWaveHead - CALM_WAVE_TAIL_PIXELS + 1);
@@ -310,6 +332,14 @@ void updateCalmWave() {
   calmWaveHead += CALM_WAVE_STEP_PIXELS;
   if (calmWaveHead >= LED_COUNT + CALM_WAVE_TAIL_PIXELS - 1) {
     calmWaveHead = 0;
+
+    if (calmWaveFinishing) {
+      calmWaveFinishing = false;
+      calmWaveActive = false;
+      strip.clear();
+      strip.show();
+      return;
+    }
   }
 
   drawCalmWave();
@@ -324,15 +354,13 @@ void setStripColor(
     return;
   }
 
-  if (blinkingPad != 0 && !drawingPadBlink) {
-    return;
-  }
-
-  if (calmOn && !drawingPadBlink) {
-    if (!calmWaveActive) {
+  if (calmOn) {
+    // A new trigger during the last pass starts again from the beginning.
+    if (!calmWaveActive || calmWaveFinishing) {
       calmWaveHead = 0;
     }
 
+    calmWaveFinishing = false;
     calmWaveActive = true;
     calmWaveRed = red;
     calmWaveGreen = green;
@@ -343,7 +371,8 @@ void setStripColor(
   }
 
   calmWaveActive = false;
-  int level = withCalm(brightness);
+  calmWaveFinishing = false;
+  int level = lightLevel();
 
   int adjustedRed =
     (red * level) / 100;
@@ -365,6 +394,12 @@ void setStripColor(
   }
 
   strip.show();
+
+  // Troubleshooting: what was just sent to the strip (remove when fixed).
+  Serial.printf(
+    "LED data -> GPIO %d: R=%d G=%d B=%d (brightness %d%%)\n",
+    LED_PIN, adjustedRed, adjustedGreen, adjustedBlue, level
+  );
 }
 
 void turnLightsOff() {
@@ -372,18 +407,15 @@ void turnLightsOff() {
     return;
   }
 
-  if (blinkingPad != 0 && !drawingPadBlink) {
-    return;
-  }
-
   calmWaveActive = false;
+  calmWaveFinishing = false;
   strip.clear();
   strip.show();
 }
 
 // The strip is off unless lights are switched on (or flashing).
 // Calm mode doesn't turn lights on. It only changes how they look
-// when they are on: a dim travelling wave.
+// when they are on: a travelling wave at full brightness.
 void showNormalLights() {
   if (!lightsOn) {
     turnLightsOff();
@@ -393,17 +425,35 @@ void showNormalLights() {
   setStripColor(255, 170, 25);
 }
 
+// Used when a sound or pad press ends. In calm mode, lights that are about to
+// go off first let the wave reach the end of the strip. This doesn't block, so
+// the pads and the app keep working meanwhile.
+void restoreLightsAfterTrigger() {
+  if (calmOn && calmWaveActive && !lightsOn) {
+    calmWaveFinishing = true;
+    return;
+  }
+
+  showNormalLights();
+}
+
 // Each pressure pad keeps its assigned colour in both modes.
 void showSensorColor(int sensorNumber) {
+  // A pad held past the timeout stays dark until it is pressed again.
+  if (padLightTimedOut && sensorNumber == activeSensor) {
+    showNormalLights();
+    return;
+  }
+
   switch (sensorNumber) {
     case 1:
-      // Sensor 1: yellow.
-      setStripColor(255, 170, 20);
+      // Sensor 1: red.
+      setStripColor(255, 0, 0);
       break;
 
     case 2:
-      // Sensor 2: red.
-      setStripColor(255, 0, 0);
+      // Sensor 2: blue.
+      setStripColor(0, 70, 255);
       break;
 
     case 3:
@@ -412,55 +462,13 @@ void showSensorColor(int sensorNumber) {
       break;
 
     case 4:
-      // Sensor 4: blue.
-      setStripColor(0, 70, 255);
+      // Sensor 4: yellow.
+      setStripColor(255, 170, 20);
       break;
 
     default:
       showNormalLights();
       break;
-  }
-}
-
-// The two blinks alternate between dark and the triggering pad's colour.
-void drawPadBlinkStep() {
-  drawingPadBlink = true;
-
-  if (padBlinkStep % 2 == 0) {
-    turnLightsOff();
-  } else {
-    showSensorColor(blinkingPad);
-  }
-
-  drawingPadBlink = false;
-}
-
-void startPadBlink(int padNumber) {
-  blinkingPad = padNumber;
-  padBlinkStep = 0;
-  padBlinkStepStarted = millis();
-  drawPadBlinkStep();
-}
-
-void updatePadBlink() {
-  if (blinkingPad == 0 || millis() - padBlinkStepStarted < PAD_BLINK_STEP_MS) {
-    return;
-  }
-
-  padBlinkStepStarted = millis();
-  padBlinkStep++;
-
-  if (padBlinkStep < 4) {
-    drawPadBlinkStep();
-    return;
-  }
-
-  blinkingPad = 0;
-
-  if (activeSensor != 0) {
-    showSensorColor(activeSensor);
-  } else {
-    showNormalLights();
   }
 }
 
@@ -497,7 +505,7 @@ void flashLightsDuring(
   }
 
   lightsOn = lightsWereOn;
-  showNormalLights();
+  restoreLightsAfterTrigger();
 }
 
 // The mode-change flash uses warm yellow.
@@ -518,10 +526,10 @@ void showGameTarget() {
     color[2] * brightness / 100
   );
 
-  // Use only the first 100 LEDs on the uncut test strip.
   strip.clear();
-  int firstPixel = padIndex * GAME_LEDS_PER_PAD;
-  for (int pixel = firstPixel; pixel < firstPixel + GAME_LEDS_PER_PAD; pixel++) {
+  int firstPixel = GAME_PAD_FIRST_LED[padIndex];
+  int endPixel = firstPixel + GAME_PAD_LED_COUNT[padIndex];
+  for (int pixel = firstPixel; pixel < endPixel; pixel++) {
     strip.setPixelColor(pixel, pixelColor);
   }
   strip.show();
@@ -547,11 +555,7 @@ void setGameMode(bool enabled) {
   }
 
   if (enabled) {
-    blinkingPad = 0;
     calmWaveActive = false;
-    for (int i = 0; i < SENSOR_COUNT; i++) {
-      awaitingSecondTap[i] = false;
-    }
     nextGameTarget();
   } else {
     gameTarget = 0;
@@ -644,7 +648,6 @@ void printSensorChange(
 
 void updatePressureSensors() {
   bool stateChanged = false;
-  int doubleTappedPad = 0;
   bool gameTargetPressed = false;
 
   for (int i = 0; i < SENSOR_COUNT; i++) {
@@ -665,18 +668,6 @@ void updatePressureSensors() {
       // Only a new debounced press can count as a tap.
       if (sensorPressed[i] && gameTarget == i + 1) {
         gameTargetPressed = true;
-      }
-
-      if (sensorPressed[i] && gameTarget == 0) {
-        unsigned long now = millis();
-
-        if (awaitingSecondTap[i] && now - lastPadPress[i] <= DOUBLE_TAP_MS) {
-          doubleTappedPad = i + 1;
-          awaitingSecondTap[i] = false;
-        } else {
-          awaitingSecondTap[i] = true;
-          lastPadPress[i] = now;
-        }
       }
     }
   }
@@ -713,21 +704,34 @@ void updatePressureSensors() {
   if (activeSensorChanged) {
     if (activeSensor == 0) {
       Serial.println("All pressure sensors released.");
-      showNormalLights();
+      padLightTimedOut = false;
+      restoreLightsAfterTrigger();
     } else {
       Serial.print("Active pressure sensor: ");
       Serial.println(activeSensor);
 
+      padLightTimedOut = false;
+      padLitSince = millis();
       showSensorColor(activeSensor);
       playSensorSound(activeSensor);
     }
   }
 
-  if (doubleTappedPad != 0) {
-    startPadBlink(doubleTappedPad);
+  reportPressureState();
+}
+
+// Turns off the light of a pad that has been held down for too long.
+void updatePadLightTimeout() {
+  if (activeSensor == 0 || gameTarget != 0 || padLightTimedOut) {
+    return;
   }
 
-  reportPressureState();
+  if (millis() - padLitSince < PAD_LIGHT_TIMEOUT_MS) {
+    return;
+  }
+
+  padLightTimedOut = true;
+  restoreLightsAfterTrigger();
 }
 
 // --------------------------------------------------
@@ -746,13 +750,12 @@ void setMatPower(bool on) {
     stopSpeaker();
 
     activeSensor = 0;
-    blinkingPad = 0;
+    padLightTimedOut = false;
     gameTarget = 0;
 
     for (int i = 0; i < SENSOR_COUNT; i++) {
       sensorPressed[i] = false;
       sensorCandidate[i] = false;
-      awaitingSecondTap[i] = false;
     }
 
     turnLightsOff();
@@ -1103,10 +1106,10 @@ void setup() {
   connectToWiFi();
 
   Serial.println("Pressure sensor assignments:");
-  Serial.println("Sensor 1: GPIO 34, yellow");
-  Serial.println("Sensor 2: GPIO 35, red");
+  Serial.println("Sensor 1: GPIO 34, red");
+  Serial.println("Sensor 2: GPIO 35, blue");
   Serial.println("Sensor 3: GPIO 33, green");
-  Serial.println("Sensor 4: GPIO 32, blue");
+  Serial.println("Sensor 4: GPIO 32, yellow");
   Serial.println("Smart Mat is ready.");
 }
 
@@ -1121,7 +1124,7 @@ void loop() {
 
   if (matOn) {
     updatePressureSensors();
-    updatePadBlink();
+    updatePadLightTimeout();
     updateCalmWave();
   }
 
