@@ -27,7 +27,7 @@ The app communicates with the smart mat via Wi-Fi using WebSockets. Each message
 | App -> mat | Meaning |
 | --- | --- |
 | `L1` / `L0` | Lights on / off |
-| `C1` / `C0` | Calm mode on / off. In calm mode all lights are dimmer and sounds are quieter (20% of the normal level, or 50% for the recorded clips), each pad plays its own recorded clip (as does the app button of the same colour), and lights travel along the strip once as a slow wave in their usual colour. The lights flash briefly so you can see the change |
+| `C1` / `C0` | Calm mode on / off. In calm mode all lights are dimmer and all sounds are quieter (20% of the normal level), and lights travel along the strip once as a slow wave in their usual colour. The lights flash briefly so you can see the change |
 | `G1` / `G0` | Game mode on / off. One pad's section of the strip lights up; stepping on that pad plays the "good dog" tune and moves to another. Other lights are paused during the game |
 | `S` | Play a friendly sound, with the lights flashing green for as long as the sound lasts |
 | `W` | Play a whistle sound, with the lights flashing blue for as long as the sound lasts |
@@ -92,17 +92,6 @@ npm run dev
 ```
 
 5. Open the app at http://localhost:5173/ in your browser, click **Connect via Wi-Fi**, and enter the mat's IP address or `smartmat.local`.
-
-## Sound Credits
-
-The calm mode recordings come from [Freesound](https://freesound.org) and are released under [Creative Commons 0](https://creativecommons.org/publicdomain/zero/1.0/). Each was trimmed, faded and converted to 16000 Hz, 8-bit mono. The copies are in `arduino/smart_mat/sounds`.
-
-| File | Original sound | Author |
-| --- | --- | --- |
-| `mallet.wav` | [increasing chromatic mallet-like effect with reverb](https://freesound.org/s/803587/) | Slopes |
-| `princess.wav` | [Princess Sound](https://freesound.org/s/195932/) | 0banana0 |
-| `glissando.wav` | [glissando_xylophone](https://freesound.org/s/823182/) | HappyPizzaBread |
-| `celesta.wav` | [Celesta Chime Descending](https://freesound.org/s/879801/) | Qvantor |
 
 ---
 
