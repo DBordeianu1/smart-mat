@@ -921,24 +921,26 @@ void handleCommand(
       }
       break;
 
+    // In calm mode these four buttons play the sound of the pad with the same
+    // colour.
     case 'S':
       // Sound: green.
-      flashLightsDuring(playSensor1Sound, 0, 255, 40);
+      flashLightsDuring(calmOn ? playSensor3Sound : playSensor1Sound, 0, 255, 40);
       break;
 
     case 'W':
       // Whistle: blue.
-      flashLightsDuring(playWhistleSound, 0, 70, 255);
+      flashLightsDuring(calmOn ? playSensor2Sound : playWhistleSound, 0, 70, 255);
       break;
 
     case 'P':
       // Praise: red.
-      flashLightsDuring(playPraiseSound, 255, 0, 0);
+      flashLightsDuring(calmOn ? playSensor1Sound : playPraiseSound, 255, 0, 0);
       break;
 
     case 'F':
       // Double beep: warm yellow.
-      flashLightsDuring(playSensor2Sound, 255, 170, 25);
+      flashLightsDuring(calmOn ? playSensor4Sound : playSensor2Sound, 255, 170, 25);
       break;
 
     case 'X': {
