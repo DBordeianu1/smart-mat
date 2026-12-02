@@ -20,7 +20,10 @@
 #include <WebSocketsServer.h>
 #include <Adafruit_NeoPixel.h>
 #include <esp_timer.h>
+#include <driver/dac_continuous.h>
+#include <driver/gpio.h>
 #include "secrets.h"
+#include "calm_sounds.h"
 
 // --------------------------------------------------
 // Configuration
@@ -36,6 +39,9 @@ const int LED_PIN = 26;
 const int LED_COUNT = 100;
 
 const int SPEAKER_PIN = 25;
+
+// Highest red + green + blue for a solid colour on the whole strip.
+const int MAX_SOLID_COLOR_TOTAL = 220;
 
 // Set this to false to switch Game Mode off while testing the other modes.
 const bool GAME_MODE_ENABLED = true;
@@ -68,8 +74,17 @@ const unsigned long PRESSURE_DEBOUNCE_MS = 80;
 // A pad that is held down turns its light off after this long. Release the pad
 // and press it again to light it again.
 const unsigned long PAD_LIGHT_TIMEOUT_MS = 5000;
-const unsigned long CALM_WAVE_FRAME_MS = 18;
-const int CALM_WAVE_STEP_PIXELS = 2;
+// How long one wave takes to cross the strip. Each calm clip is cut to the
+// same length as its wave.
+const unsigned long CALM_WAVE_MS = 1600;
+// A slower wave for the slightly longer princess clip.
+const unsigned long LONG_WAVE_MS = 1700;
+// A faster wave for the short glissando clip.
+const unsigned long SHORT_WAVE_MS = 1000;
+// A quick wave for the short celesta clip.
+const unsigned long CELESTA_WAVE_MS = 900;
+// Time between redraws of the wave.
+const unsigned long CALM_WAVE_FRAME_MS = 14;
 const int CALM_WAVE_TAIL_PIXELS = 45;
 
 // How long the strip stays lit for a flash with no sound (switching calm mode),
@@ -129,12 +144,12 @@ bool padLightTimedOut = false;
 int gameTarget = 0;  // Zero means Game Mode is off.
 
 bool calmWaveActive = false;
-// The lights are due to go off once the current wave has crossed the strip.
-bool calmWaveFinishing = false;
 uint8_t calmWaveRed = 0;
 uint8_t calmWaveGreen = 0;
 uint8_t calmWaveBlue = 0;
 int calmWaveHead = 0;
+unsigned long calmWaveDurationMs = CALM_WAVE_MS;
+unsigned long calmWaveStarted = 0;
 unsigned long lastCalmWaveFrame = 0;
 
 void updateCalmWave();
@@ -156,9 +171,12 @@ void waitWithCalmWave(unsigned long durationMs) {
 // calm mode uses.
 const int CALM_LEVEL_PERCENT = 20;
 
-// Scales a volume (0-100) down while calm mode is on.
-int withCalm(int level) {
-  return calmOn ? (level * CALM_LEVEL_PERCENT) / 100 : level;
+// Turns the app's volume (0-100) into a speaker level (0-255). Hearing isn't
+// linear, so the volume is squared: the slider's steps then sound more even.
+// `share` is the percentage of that level to use.
+int speakerLevel(int share) {
+  long level = (long)volume * volume * 255 / 10000;
+  return max(1L, level * share / 100);
 }
 
 // Calm mode always lights the strip at full brightness, whatever the app's
@@ -172,8 +190,15 @@ int lightLevel() {
 // --------------------------------------------------
 
 void stopSpeaker() {
-  // Disable the ESP32 audio output between tones to test for idle noise.
   dacDisable(SPEAKER_PIN);
+
+  // Holds the speaker line at zero while nothing is playing. A disconnected line
+  // picks up noise, for example from the LED strip while it animates.
+  gpio_config_t config = {};
+  config.pin_bit_mask = 1ULL << SPEAKER_PIN;
+  config.mode = GPIO_MODE_OUTPUT;
+  gpio_set_level((gpio_num_t)SPEAKER_PIN, 0);
+  gpio_config(&config);
 }
 
 // The square wave is toggled by a timer rather than by the main loop. Sending a
@@ -194,8 +219,7 @@ void playToneWithVolume(int frequency, int durationMs) {
     return;
   }
 
-  int outputLevel = map(withCalm(volume), 0, 100, 0, 255);
-  outputLevel = constrain(outputLevel, 0, 255);
+  int outputLevel = speakerLevel(calmOn ? CALM_LEVEL_PERCENT : 100);
 
   if (toneTimer == nullptr) {
     esp_timer_create_args_t timerArgs = {};
@@ -217,8 +241,158 @@ void playToneWithVolume(int frequency, int durationMs) {
   stopSpeaker();
 }
 
+// Calm sounds are sine waves that fade in and out, which is much softer than
+// the square wave used by the normal sounds.
+const unsigned long CALM_SAMPLE_US = 100;
+const unsigned long CALM_FADE_IN_MS = 50;
+const unsigned long CALM_FADE_OUT_MS = 300;
+
+esp_timer_handle_t calmToneTimer = nullptr;
+volatile float calmPhaseStep = 0;
+volatile float calmPhase = 0;
+volatile uint32_t calmSample = 0;
+volatile uint32_t calmSampleCount = 0;
+
+void writeCalmSample(void *) {
+  if (calmSample >= calmSampleCount) {
+    dacWrite(SPEAKER_PIN, 0);
+    return;
+  }
+
+  const uint32_t fadeIn = CALM_FADE_IN_MS * 1000 / CALM_SAMPLE_US;
+  const uint32_t fadeOut = CALM_FADE_OUT_MS * 1000 / CALM_SAMPLE_US;
+  uint32_t remaining = calmSampleCount - calmSample;
+
+  float envelope = 1.0f;
+  if (calmSample < fadeIn) {
+    envelope = (float)calmSample / fadeIn;
+  }
+  if (remaining < fadeOut) {
+    envelope = min(envelope, (float)remaining / fadeOut);
+  }
+
+  float wave = (1.0f + sinf(calmPhase)) / 2.0f;
+  dacWrite(SPEAKER_PIN, (uint8_t)(wave * envelope * toneLevel));
+
+  calmPhase += calmPhaseStep;
+  if (calmPhase >= TWO_PI) {
+    calmPhase -= TWO_PI;
+  }
+  calmSample++;
+}
+
+void playCalmNote(int frequency, int durationMs) {
+  if (volume <= 0) {
+    stopSpeaker();
+    waitWithCalmWave(durationMs);
+    return;
+  }
+
+  if (calmToneTimer == nullptr) {
+    esp_timer_create_args_t timerArgs = {};
+    timerArgs.callback = writeCalmSample;
+    timerArgs.name = "calmTone";
+    esp_timer_create(&timerArgs, &calmToneTimer);
+  }
+
+  toneLevel = speakerLevel(calmOn ? CALM_LEVEL_PERCENT : 100);
+  calmPhaseStep = TWO_PI * frequency * CALM_SAMPLE_US / 1000000.0f;
+  calmPhase = 0;
+  calmSample = 0;
+  calmSampleCount = durationMs * 1000UL / CALM_SAMPLE_US;
+
+  esp_timer_start_periodic(calmToneTimer, CALM_SAMPLE_US);
+  waitWithCalmWave(durationMs);
+  esp_timer_stop(calmToneTimer);
+  stopSpeaker();
+}
+
+// Plays a recorded clip from calm_sounds.h. The DAC's DMA hardware times each
+// sample, so Wi-Fi and LED updates can't distort the sound.
+const uint32_t CLIP_CHUNK_SAMPLES = 256;
+// Share of the app's volume used for clips. It is higher than the calm tones' share
+// because very quiet clips break up into static as they fade out.
+const int CALM_CLIP_LEVEL_PERCENT = 50;
+// A clip swings around a resting level above zero. The output glides up to that
+// level before the clip and back down after it (150 ms each), because a sudden
+// change is heard as a click or crackle.
+const uint32_t CLIP_GLIDE_SAMPLES = CALM_CLIP_RATE * 150 / 1000;
+
+void playCalmClip(const uint8_t *data, uint32_t length) {
+  unsigned long durationMs = (uint64_t)length * 1000 / CALM_CLIP_RATE;
+
+  if (volume <= 0) {
+    stopSpeaker();
+    waitWithCalmWave(durationMs);
+    return;
+  }
+
+  stopSpeaker();
+
+  dac_continuous_config_t config = {};
+  config.chan_mask = DAC_CHANNEL_MASK_CH0;  // CH0 is GPIO 25.
+  config.desc_num = 8;
+  config.buf_size = CLIP_CHUNK_SAMPLES * 2;
+  config.freq_hz = CALM_CLIP_RATE;
+  // The default clock can't go as low as 16000 Hz.
+  config.clk_src = DAC_DIGI_CLK_SRC_APLL;
+  config.chan_mode = DAC_CHANNEL_MODE_SIMUL;
+
+  dac_continuous_handle_t dac = nullptr;
+  if (dac_continuous_new_channels(&config, &dac) != ESP_OK) {
+    Serial.println("Could not start clip playback.");
+    return;
+  }
+  dac_continuous_enable(dac);
+
+  int level = speakerLevel(CALM_CLIP_LEVEL_PERCENT);
+  uint8_t chunk[CLIP_CHUNK_SAMPLES];
+
+  float resting = 128.0f * level / 255.0f;
+  uint32_t clipEnd = CLIP_GLIDE_SAMPLES + length;
+  uint32_t glideEnd = clipEnd + CLIP_GLIDE_SAMPLES;
+
+  // After that, enough silence is sent to replace everything in the 8 audio
+  // buffers, so the hardware has no old sound left to repeat.
+  uint32_t totalSamples = glideEnd + 9 * CLIP_CHUNK_SAMPLES;
+
+  for (uint32_t start = 0; start < totalSamples; start += CLIP_CHUNK_SAMPLES) {
+    for (uint32_t i = 0; i < CLIP_CHUNK_SAMPLES; i++) {
+      uint32_t position = start + i;
+      float value = 0;
+
+      if (position < CLIP_GLIDE_SAMPLES) {
+        float progress = (float)position / CLIP_GLIDE_SAMPLES;
+        value = resting * (1.0f - cosf(PI * progress)) / 2.0f;
+      } else if (position < clipEnd) {
+        int sample = data[position - CLIP_GLIDE_SAMPLES] - 128;
+        value = resting + sample * level / 255.0f;
+      } else if (position < glideEnd) {
+        float progress = (float)(position - clipEnd) / CLIP_GLIDE_SAMPLES;
+        value = resting * (1.0f + cosf(PI * progress)) / 2.0f;
+      }
+
+      chunk[i] = constrain((int)lroundf(value), 0, 255);
+    }
+
+    size_t written = 0;
+    dac_continuous_write(dac, chunk, CLIP_CHUNK_SAMPLES, &written, -1);
+    updateCalmWave();
+  }
+
+  dac_continuous_disable(dac);
+  dac_continuous_del_channels(dac);
+  stopSpeaker();
+}
+
+// The calm tones last about 2 seconds.
 // Sensor 1: gentle rising chime.
 void playSensor1Sound() {
+  if (calmOn) {
+    playCalmClip(MALLET_CLIP, sizeof(MALLET_CLIP));
+    return;
+  }
+
   playToneWithVolume(600, 120);
   waitWithCalmWave(40);
   playToneWithVolume(800, 160);
@@ -226,6 +400,13 @@ void playSensor1Sound() {
 
 // Sensor 2: friendly double beep.
 void playSensor2Sound() {
+  if (calmOn) {
+    calmWaveDurationMs = LONG_WAVE_MS;
+    playCalmClip(PRINCESS_CLIP, sizeof(PRINCESS_CLIP));
+    calmWaveDurationMs = CALM_WAVE_MS;
+    return;
+  }
+
   playToneWithVolume(700, 140);
   waitWithCalmWave(90);
   playToneWithVolume(700, 140);
@@ -233,6 +414,13 @@ void playSensor2Sound() {
 
 // Sensor 3: low-high-low pattern.
 void playSensor3Sound() {
+  if (calmOn) {
+    calmWaveDurationMs = CELESTA_WAVE_MS;
+    playCalmClip(CELESTA_CLIP, sizeof(CELESTA_CLIP));
+    calmWaveDurationMs = CALM_WAVE_MS;
+    return;
+  }
+
   playToneWithVolume(550, 100);
   waitWithCalmWave(40);
   playToneWithVolume(750, 130);
@@ -242,6 +430,13 @@ void playSensor3Sound() {
 
 // Sensor 4: three short beeps.
 void playSensor4Sound() {
+  if (calmOn) {
+    calmWaveDurationMs = SHORT_WAVE_MS;
+    playCalmClip(GLISSANDO_CLIP, sizeof(GLISSANDO_CLIP));
+    calmWaveDurationMs = CALM_WAVE_MS;
+    return;
+  }
+
   playToneWithVolume(650, 90);
   waitWithCalmWave(60);
   playToneWithVolume(650, 90);
@@ -251,6 +446,17 @@ void playSensor4Sound() {
 
 // Praise: bright four-note rising "good dog" tune (C5, E5, G5, C6).
 void playPraiseSound() {
+  if (calmOn) {
+    playCalmNote(262, 450);
+    waitWithCalmWave(66);
+    playCalmNote(330, 450);
+    waitWithCalmWave(66);
+    playCalmNote(392, 450);
+    waitWithCalmWave(66);
+    playCalmNote(523, 450);
+    return;
+  }
+
   playToneWithVolume(523, 110);
   waitWithCalmWave(30);
   playToneWithVolume(659, 110);
@@ -277,6 +483,29 @@ void playWhistleSound() {
 }
 
 void playSensorSound(int sensorNumber) {
+  // Outside calm mode, each pad plays the same sound as the app button of its
+  // colour.
+  if (!calmOn) {
+    switch (sensorNumber) {
+      case 1:  // Red
+        playPraiseSound();
+        break;
+
+      case 2:  // Blue
+        playWhistleSound();
+        break;
+
+      case 3:  // Green
+        playSensor1Sound();
+        break;
+
+      case 4:  // Yellow
+        playSensor2Sound();
+        break;
+    }
+    return;
+  }
+
   switch (sensorNumber) {
     case 1:
       playSensor1Sound();
@@ -329,17 +558,16 @@ void updateCalmWave() {
   }
 
   lastCalmWaveFrame = now;
-  calmWaveHead += CALM_WAVE_STEP_PIXELS;
+  // The position comes from the time passed, so the speed stays the same however
+  // often this is called.
+  calmWaveHead = (now - calmWaveStarted) *
+    (LED_COUNT + CALM_WAVE_TAIL_PIXELS - 1) / calmWaveDurationMs;
+  // The wave crosses the strip once, then the strip stays dark.
   if (calmWaveHead >= LED_COUNT + CALM_WAVE_TAIL_PIXELS - 1) {
-    calmWaveHead = 0;
-
-    if (calmWaveFinishing) {
-      calmWaveFinishing = false;
-      calmWaveActive = false;
-      strip.clear();
-      strip.show();
-      return;
-    }
+    calmWaveActive = false;
+    strip.clear();
+    strip.show();
+    return;
   }
 
   drawCalmWave();
@@ -355,23 +583,19 @@ void setStripColor(
   }
 
   if (calmOn) {
-    // A new trigger during the last pass starts again from the beginning.
-    if (!calmWaveActive || calmWaveFinishing) {
-      calmWaveHead = 0;
-    }
-
-    calmWaveFinishing = false;
+    // Every new trigger starts again from the beginning.
+    calmWaveHead = 0;
     calmWaveActive = true;
     calmWaveRed = red;
     calmWaveGreen = green;
     calmWaveBlue = blue;
     lastCalmWaveFrame = millis();
+    calmWaveStarted = lastCalmWaveFrame;
     drawCalmWave();
     return;
   }
 
   calmWaveActive = false;
-  calmWaveFinishing = false;
   int level = lightLevel();
 
   int adjustedRed =
@@ -382,6 +606,16 @@ void setStripColor(
 
   int adjustedBlue =
     (blue * level) / 100;
+
+  // Mixed colours such as yellow draw much more current when the whole strip is
+  // lit, which can dip the supply and restart the ESP32. Dim them to the limit,
+  // keeping the same hue.
+  int total = adjustedRed + adjustedGreen + adjustedBlue;
+  if (total > MAX_SOLID_COLOR_TOTAL) {
+    adjustedRed = adjustedRed * MAX_SOLID_COLOR_TOTAL / total;
+    adjustedGreen = adjustedGreen * MAX_SOLID_COLOR_TOTAL / total;
+    adjustedBlue = adjustedBlue * MAX_SOLID_COLOR_TOTAL / total;
+  }
 
   uint32_t color = strip.Color(
     adjustedRed,
@@ -408,14 +642,13 @@ void turnLightsOff() {
   }
 
   calmWaveActive = false;
-  calmWaveFinishing = false;
   strip.clear();
   strip.show();
 }
 
 // The strip is off unless lights are switched on (or flashing).
 // Calm mode doesn't turn lights on. It only changes how they look
-// when they are on: a travelling wave at full brightness.
+// when they are on: one travelling wave at full brightness.
 void showNormalLights() {
   if (!lightsOn) {
     turnLightsOff();
@@ -425,12 +658,10 @@ void showNormalLights() {
   setStripColor(255, 170, 25);
 }
 
-// Used when a sound or pad press ends. In calm mode, lights that are about to
-// go off first let the wave reach the end of the strip. This doesn't block, so
-// the pads and the app keep working meanwhile.
+// Used when a sound or pad press ends. In calm mode the wave finishes its one
+// pass by itself, so nothing is redrawn here.
 void restoreLightsAfterTrigger() {
-  if (calmOn && calmWaveActive && !lightsOn) {
-    calmWaveFinishing = true;
+  if (calmOn) {
     return;
   }
 
@@ -884,22 +1115,23 @@ void handleCommand(
 
     case 'S':
       // Sound: green.
-      flashLightsDuring(playSensor1Sound, 0, 255, 40);
+      // In calm mode it plays the same clip as the green pad.
+      flashLightsDuring(calmOn ? playSensor3Sound : playSensor1Sound, 0, 255, 40);
       break;
 
     case 'W':
       // Whistle: blue.
-      flashLightsDuring(playWhistleSound, 0, 70, 255);
+      flashLightsDuring(calmOn ? playSensor2Sound : playWhistleSound, 0, 70, 255);
       break;
 
     case 'P':
       // Praise: red.
-      flashLightsDuring(playPraiseSound, 255, 0, 0);
+      flashLightsDuring(calmOn ? playSensor1Sound : playPraiseSound, 255, 0, 0);
       break;
 
     case 'F':
       // Double beep: warm yellow.
-      flashLightsDuring(playSensor2Sound, 255, 170, 25);
+      flashLightsDuring(calmOn ? playSensor4Sound : playSensor2Sound, 255, 170, 25);
       break;
 
     case 'X': {

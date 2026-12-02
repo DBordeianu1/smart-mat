@@ -216,6 +216,8 @@ export function useMat() {
     if (mode === 'calm') send('C0')
     if (next === 'game') send('G1')
     if (next === 'calm') send('C1')
+    // Leaving game mode doesn't flash by itself, but C0 does
+    if (mode === 'game' && next === 'default') send('C0')
     setModeState(next)
   }
 
