@@ -18,6 +18,9 @@ function HomeScreen({ mat }) {
 
   useEffect(() => () => clearTimeout(sentTimer.current), [])
 
+  // Game mode is for the dog, so the buttons are locked while it is running
+  const playingGame = mat.live && mat.powerOn && mat.mode === 'game'
+
   // Briefly confirm one-shot actions on their card. While the mat is off,
   // nothing is sent and a popup says to turn it on first.
   function runOnce(id) {
@@ -68,12 +71,18 @@ function HomeScreen({ mat }) {
         </InfoBanner>
       )}
 
+      {playingGame && (
+        <InfoBanner id="game">
+          Game Mode is on. It's the dog's turn to play!
+        </InfoBanner>
+      )}
+
       <div className="action-grid">
         {actions.map(action => (
           <button
             key={action.id}
             className="action-card"
-            disabled={!mat.live}
+            disabled={!mat.live || playingGame}
             onClick={() => runOnce(action.id)}
           >
             <span className="action-content">
